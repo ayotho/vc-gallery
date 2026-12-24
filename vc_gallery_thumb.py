@@ -52,6 +52,33 @@ def _is_fresh(thumb_path: Path, source_path: Path) -> bool:
         return False
 
 
+def _generate_waveform(source: Path, target: Path) -> bool:
+    """Audio thumbnail: a 480x270 waveform picture on the Gallery's neutral card tone."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".part")
+    cmd = [
+        FFMPEG_BIN, "-y", "-loglevel", "error",
+        "-i", str(source),
+        "-filter_complex",
+        "[0:a]aformat=channel_layouts=mono,showwavespic=s=480x200:colors=0x6b7280[w];"
+        "color=c=0xf3f2ef:s=480x270[bg];[bg][w]overlay=0:35:format=auto",
+        "-frames:v", "1", "-update", "1",
+        "-q:v", str(THUMB_QUALITY),
+        "-f", "image2",
+        str(tmp),
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        tmp.unlink(missing_ok=True)
+        return False
+    if result.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        return False
+    tmp.replace(target)
+    return True
+
+
 def _generate(source: Path, target: Path, *, is_video: bool) -> bool:
     """Run ffmpeg to produce a thumbnail. Returns True on success."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -138,6 +165,8 @@ def ensure_thumb(source_path: str | Path, cache_dir: str | Path) -> str | None:
     if _is_fresh(target, src):
         return name
 
+    if ext in lib.AUDIO_EXTS:
+        return name if _generate_waveform(src, target) else None
     is_video = ext in lib.VIDEO_EXTS
     if _generate(src, target, is_video=is_video):
         return name
@@ -166,7 +195,8 @@ def warm_from_db(db_path: Path, cache_dir: Path, *, limit: int | None = None) ->
             continue
         ext = src.suffix.lower()
         is_video = ext in lib.VIDEO_EXTS
-        if _generate(src, target, is_video=is_video):
+        made = _generate_waveform(src, target) if ext in lib.AUDIO_EXTS else _generate(src, target, is_video=is_video)
+        if made:
             counts["ok"] += 1
             # Also stamp thumb_path + thumb_generated_at in the DB
             conn.execute(

@@ -463,6 +463,13 @@ body.sidebar-collapsed .sidebar-show { display: inline-flex; }
 }
 /* Board cards: the .card factory output, narrowed for lanes */
 .board-col-list .card { width: 100%; }
+.board-col-list > *, .board-shot-cluster > * { flex-shrink: 0; }
+.board-pager:not([hidden]) { display: flex; align-items: center; justify-content: space-between;
+  gap: 3px; padding: 6px 10px; border-bottom: 1px solid var(--hairline); }
+.board-pager span { font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.board-pager button { padding: 2px 7px; font-size: 14px; }
+.board-pager button:disabled { opacity: .35; cursor: default; }
+.board-column[aria-busy] .board-pager { opacity: .55; pointer-events: none; }
 .board-col-list .card.board-focus { box-shadow: 0 0 0 2px var(--accent-magenta, #d97757); border-radius: var(--r-md); }
 .board-col-empty { color: #9b988f; font-size: 12px; text-align: center; padding: 18px 6px; font-style: italic; }
 /* Shot cluster — siblings sit adjacent under a thin shot chip */
@@ -752,12 +759,26 @@ body.density-s .badge .dot { width: 8px; height: 8px; }
 
 .video-mark { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border-radius: var(--r-full); background: rgba(255,255,255,0.92); backdrop-filter: blur(4px); display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
 .duration { position: absolute; bottom: 10px; right: 10px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.3px; background: rgba(255,255,255,0.92); color: var(--ink); padding: 3px 8px; border-radius: var(--r-pill); }
+/* AUDIO-PREVIEW 2026-10-16: audio cards = waveform thumb + click-to-play button + progress line. */
+.audio-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; width: 46px; height: 46px; border: 0; border-radius: var(--r-full); background: rgba(255,255,255,0.94); color: var(--ink); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.15); }
+.audio-play:hover { transform: translate(-50%, -50%) scale(1.06); }
+.audio-play svg { width: 16px; height: 16px; }
+.audio-progress { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--ink); z-index: 2; pointer-events: none; }
+.audio-mark { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; border-radius: var(--r-full); background: rgba(255,255,255,0.92); display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
+.audio-mark svg { width: 13px; height: 13px; }
+#preview audio, .compare-card audio { width: 100%; display: block; margin-top: 8px; }
+/* AUDIO-DRAWER-FIX 2026-10-16: the waveform img is absolutely positioned and covered the player; float the player over the bottom of the preview. */
+#preview audio { position: absolute; left: 12px; bottom: 12px; width: calc(100% - 24px); margin: 0; z-index: 3; }
+/* COPY-NAME 2026-10-16: copy filename without extension, for Premiere Media Browser search. */
+.copy-name { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 8px; padding: 5px 12px; border: 1px solid var(--ink); border-radius: var(--r-full); background: transparent; color: var(--ink); font-family: var(--mono); font-size: 12px; letter-spacing: 0.4px; cursor: pointer; }
+.copy-name:hover { background: var(--ink); color: #fff; }
+#preview img.audio-wave { width: 100%; border-radius: 8px; display: block; }
 .audio-badge { position: absolute; top: 10px; left: 10px; width: 26px; height: 26px; border-radius: var(--r-full); background: rgba(255,255,255,0.92); backdrop-filter: blur(4px); display: inline-flex; align-items: center; justify-content: center; }
 .audio-badge svg { width: 13px; height: 13px; }
 .audio-badge.silent svg { color: #999; }
 
 .card-foot { display: flex; align-items: center; justify-content: space-between; padding: 10px 4px 0; font-size: 13px; font-weight: 480; letter-spacing: -0.14px; gap: 8px; overflow: hidden; }
-/* shot-id can be long (e.g. SH700_dave_extended_v3) — ellipsis when card
+/* shot-id can be long (e.g. SH700_extended_v3) — ellipsis when card
    narrows. Combined with min-width:0 on the flex parent, the label
    shrinks gracefully instead of overflowing the card frame. */
 .shot-id { font-family: var(--mono); letter-spacing: 0.2px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -769,6 +790,39 @@ body.density-s .badge .dot { width: 8px; height: 8px; }
 .card:hover .duration { opacity: 0; }
 .quick button { flex: 1; height: 30px; background: rgba(255,255,255,0.95); backdrop-filter: blur(6px); color: var(--ink); border-radius: var(--r-pill); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.5px; font-weight: 500; text-transform: uppercase; }
 .quick button:hover { background: var(--ink); color: var(--on-primary); }
+/* PICKS 2026-12-04: one button per slot of the active collection (server.json).
+   Hidden until hover; a slot the asset holds stays lit on the card. */
+.pick-slots { position: absolute; top: 44px; right: 10px; display: flex; flex-flow: row nowrap; gap: 4px; z-index: 4; pointer-events: none; }
+.pick-slots button { pointer-events: auto; width: 24px; height: 24px; border-radius: var(--r-full); background: rgba(255,255,255,0.92); backdrop-filter: blur(4px); color: var(--ink); font-family: var(--mono); font-size: 10.5px; font-weight: 600; opacity: 0; transition: opacity .12s ease; }
+.card:hover .pick-slots button, .pick-slots button.on { opacity: 1; }
+.pick-slots button.on { background: var(--block-lime); box-shadow: 0 0 0 1.5px var(--ink); }
+.pick-slots button:hover { background: var(--ink); color: var(--on-primary); box-shadow: none; }
+#drawer-pick-pills .pill b { font-family: var(--mono); font-weight: 600; }
+.lb-picks { display: inline-flex; gap: 6px; }
+.lb-picks .lb-btn { padding: 0; width: 32px; font-family: var(--mono); font-weight: 600; }
+.lb-picks .lb-btn.on { background: var(--block-lime); color: var(--ink); }
+.picks-pill[hidden], #pick-only-label[hidden] { display: none !important; }
+.picks-pill { border: 1px solid var(--hairline); border-radius: var(--r-pill); height: 28px; padding: 0 10px; gap: 6px; }
+.picks-pill .pk-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--block-lime); border: 1px solid var(--ink); }
+.picks-pill b { font-family: var(--mono); font-weight: 600; }
+.picks-panel { width: min(560px, 94vw); max-height: 78vh; }
+.pk-slot { padding: 8px 8px 12px; border-bottom: 1px solid var(--hairline-soft); }
+.pk-slot:last-child { border-bottom: 0; }
+.pk-slot-head { font-size: 13px; color: var(--ink); margin-bottom: 8px; display: flex; gap: 8px; align-items: baseline; }
+.pk-slot-head b { font-family: var(--mono); background: var(--block-lime); border: 1px solid var(--ink); border-radius: var(--r-pill); padding: 0 7px; font-size: 11px; }
+.pk-slot-head .dim { color: #8a877f; font-size: 11px; margin-left: auto; }
+.pk-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.pk-item { position: relative; cursor: pointer; border-radius: 8px; padding: 4px; }
+.pk-item:hover { background: var(--surface-soft); }
+.pk-thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: var(--surface-soft); border: 1px solid var(--hairline); }
+.pk-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pk-vid { position: absolute; left: 5px; bottom: 5px; font-size: 9px; background: rgba(255,255,255,0.92); border-radius: var(--r-pill); padding: 1px 6px; color: var(--ink); }
+.pk-ep { font-size: 11px; font-weight: 540; color: var(--ink); margin-top: 4px; }
+.pk-name { font-family: var(--mono); font-size: 10.5px; color: #6f6c64; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-x { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; border-radius: var(--r-full); background: rgba(255,255,255,0.92); color: var(--ink); font-size: 10px; opacity: 0; }
+.pk-item:hover .pk-x { opacity: 1; }
+.pk-x:hover { background: var(--ink); color: var(--on-primary); }
+.pk-empty, .pk-skipped { font-size: 12px; color: #8a877f; padding: 4px; }
 
 .empty { padding: var(--s-xxl) var(--s-md); text-align: center; color: #6f6c64; font-size: 14px; }
 .empty h3 { font-size: 18px; font-weight: 540; color: var(--ink); margin: 0 0 6px; letter-spacing: -0.2px; }
@@ -1154,7 +1208,7 @@ select.mp-input { padding-right: 22px; }
 .folder-dialog-sub { font-size: 13px; color: #6f6c64; margin: 4px 0 14px; }
 .folder-dialog input#folder-input { width: 100%; padding: 12px 14px; font-family: var(--mono); font-size: 13px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface-soft); color: var(--ink); outline: none; }
 .folder-dialog input#folder-input:focus { border-color: var(--ink); }
-.folder-recent { margin-top: 10px; max-height: 160px; overflow: auto; }
+.folder-recent { margin-top: 10px; max-height: 300px; overflow: auto; }
 .folder-recent .recent-item { display: block; width: 100%; text-align: left; padding: 8px 10px; font-family: var(--mono); font-size: 12px; color: #4a4842; border-radius: 6px; cursor: pointer; background: transparent; border: 0; }
 .folder-recent .recent-item:hover { background: var(--surface-soft); color: var(--ink); }
 .folder-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
@@ -1394,6 +1448,9 @@ select.mp-input { padding-right: 22px; }
    (the floating duplicate under the top bar looked like a second menu). */
 body.sidebar-collapsed .sidebar-show { display: none; }
 .view-toggle .lib-link { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; color: inherit; text-decoration: none; opacity: .75; }
+body.view-canvas main.canvas { padding: 0; overflow: hidden; display:flex; flex-direction:column; }
+body.view-canvas #canvas-root { flex:1; min-height:0; }
+body.view-canvas main.canvas > :not(#canvas-root):not(#filter-breadcrumb) { display: none !important; }
 .view-toggle .lib-link:hover { opacity: 1; background: var(--canvas); }
 /* Narrow windows: the working-folder pill was being clipped under the view
    buttons. Shrink it to its dot (full name stays in the tooltip/menu). */
@@ -1403,6 +1460,101 @@ body.sidebar-collapsed .sidebar-show { display: none; }
   #ep-pill { width: 32px; height: 32px; padding: 0; justify-content: center; flex: none; }
   #ep-pill .dot { width: 8px; height: 8px; }
 }
+.fb-values { overflow-y:auto; max-height:min(235px,35vh); }
+.fb-values input { accent-color:var(--ink); }
+.fb-values label { cursor:pointer; }
+.fb-actions { display:flex; justify-content:space-between; padding:8px; border-top:1px solid var(--hairline); }
+#fb-apply, .scene-focus { padding:6px 12px; border-radius:20px; color:var(--on-primary); background:var(--primary); font-size:12px; }
+#fb-find { width:100%; padding:8px; border:1px solid var(--hairline); border-radius:6px; }
+body.view-canvas #filter-breadcrumb { margin:0; border-bottom:1px solid var(--hairline); }
+.sc-verdict { position:absolute; top:5px; left:4px; background:#161615d9; color:white; padding:2px 5px; border-radius:5px; font-size:10px; }
+.scene-header { flex-wrap:wrap; }
+.scene-band-label.stage-band { width:auto; min-width:130px; max-width:180px; color:var(--ink); text-transform:none; letter-spacing:0; font-weight:550; }
+/* Keep project, search and every view reachable in the side panel. */
+.topbar .brand-name .dim {display:none}
+.brand-mark,.ep-pill .dot {flex:none}
+#ep-label,.brand-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep-pill {min-width:0;max-width:47%;height:34px}
+.search,.search input {min-width:0}
+.topbar-center {gap:10px}
+.topbar-right {gap:6px;padding:0 14px}
+.topbar-right > .latest-toggle {white-space:nowrap}
+.view-toggle button,.view-toggle .lib-link {padding:0 11px}
+.more-trigger {background:var(--surface-soft);border-radius:20px;width:34px;height:32px;flex:none;letter-spacing:1px}
+#gallery-tools {margin:0;position:fixed;inset:calc(var(--topbar-h) - 4px) 12px auto auto;
+  padding:8px;background:var(--canvas);border:1px solid var(--hairline);border-radius:14px;
+  box-shadow:0 8px 30px #0002;color:var(--ink);width:226px}
+#gallery-tools:popover-open {display:grid;gap:4px}
+#gallery-tools > * {width:100%;height:34px;text-align:left;justify-content:flex-start;gap:8px;padding:0 10px;font-size:13px;border-radius:8px}
+#gallery-tools > *:hover {background:var(--surface-soft)}
+#gallery-tools .icon-btn svg {margin-left:auto}
+#filter-media {display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+#filter-media button {padding:0 6px}
+.stack-badge {top:auto;bottom:10px;left:10px}
+.card:hover .stack-badge {opacity:0}
+.audio-badge {left:auto;right:42px}
+.filter-breadcrumb {padding:6px 0}
+body.view-canvas .filter-breadcrumb {padding-inline:12px}
+.scene-header {align-items:center}
+.scene-header h3 {font-size:19px;letter-spacing:-.4px;text-transform:none}
+.scene-header .scene-counts {margin-left:auto;flex-wrap:wrap}
+.scene-band-label.stage-band {margin:20px 0 9px;max-width:none;font-size:13px;font-family:inherit}
+.scene-band-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(152px, 100%),1fr));gap:12px}
+.scene-band-grid .scene-card,.scene-band-grid .scene-card img {width:100%;min-width:0}
+.scene-band-grid .scene-card img {height:auto;aspect-ratio:16/9;background:var(--surface-soft)}
+.scene-band-grid .scene-card:hover img {outline:2px solid var(--ink);outline-offset:1px}
+.scenes-toolbar {background:none;padding:0;margin-bottom:14px;flex-wrap:wrap}
+.scene-jump {border-radius:16px;padding:6px 12px;border:1px solid var(--hairline);font-size:12px;max-width:100%}
+.scene-jump:hover {background:var(--surface-soft)}
+.shot-header {flex-wrap:wrap;overflow-wrap:anywhere}
+@media(max-width:1650px){.counter,.credits-chip {display:none}}
+@media(max-width:1350px){.view-toggle button svg{display:none}.brand{padding-inline:12px}.topbar-right{padding-inline:8px}}
+@media(max-width:1100px){
+  :root{--topbar-h:98px}
+  .topbar {grid-template-columns:44px minmax(0,1fr) auto!important;grid-template-rows:50px 48px}
+  .brand {grid-row:1;grid-column:1;padding:0 6px}
+  .topbar .brand-mark,.topbar .brand-name {display:none}
+  .topbar-center {grid-row:1;grid-column:2 / 4;padding:0 10px 0 2px}
+  .topbar-right {grid-row:2;grid-column:1/-1;justify-content:space-between;border-left:0;padding:0 10px}
+  .topbar-right .latest-toggle {margin-left:auto}
+  #ep-pill {width:auto;flex:0 1 auto;max-width:50%;padding:0 12px;font-size:12px}
+  #ep-pill #ep-label {display:block}
+  .search {max-width:none;height:32px}
+  .canvas-head {margin-bottom:10px}
+}
+@media(max-width:660px){
+  #gallery-tools {inset:48px 8px auto auto}
+  .more-trigger {position:absolute;right:10px;top:9px}
+  .topbar-center {padding-right:52px}
+  .topbar-right {gap:3px}
+  .view-toggle {flex:1;justify-content:space-around}
+  .view-toggle button,.view-toggle .lib-link {font-size:12px;padding:0 8px}
+  .topbar-right > .latest-toggle {font-size:0;padding:0;gap:4px}
+  .topbar-right > .latest-toggle:after {content:'Stack';font-size:12px}
+  .canvas-title {font-size:23px}
+  .canvas-tools .density-label,.scenes-toolbar-hint,.fb-label {display:none}
+  .canvas-tools {margin-left:0}
+  .canvas-head {align-items:center}
+  .canvas-head .eyebrow {display:none}
+  .filter-breadcrumb {gap:5px}
+  .filter-breadcrumb .fb-add,.filter-breadcrumb .fb-presets-btn {padding:5px 9px}
+  .scene-header {gap:8px;padding:9px 10px}
+  .scene-header .scene-counts {font-size:11px}
+  .scene-band-grid {grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:10px}
+}
+@media(max-width:450px){
+ .view-toggle button,.view-toggle .lib-link {padding:0 5px;font-size:11px}
+ .topbar-right{padding-inline:4px}
+ .canvas-tools {display:none}
+ .fb-spacer {display:none}
+ .fb-pop {min-width:194px}
+}
+.scene-card.multi-selected img, .shot-version.multi-selected img {outline:3px solid #d97757;outline-offset:2px}
+#project-changed {position:fixed;z-index:150;bottom:20px;left:50%;transform:translateX(-50%);background:#191918;color:white;font-size:13px;border-radius:12px;padding:12px 16px;width:max-content;max-width:94vw}
+#project-changed button {color:var(--block-lime);padding:5px}
+body.view-canvas #drawer:focus {outline:none}
+body.view-canvas #drawer .meta-row .v {overflow-wrap:anywhere}
+#studio-link[hidden]{display:none}
 </style>
 </head>
 <body class="drawer-hidden">
@@ -1443,7 +1595,7 @@ body.sidebar-collapsed .sidebar-show { display: none; }
 
     <div class="topbar-right">
       <div class="view-toggle">
-        <a class="lib-link" href="/library" title="Library: every episode or unit of a project folder on one screen (read-only)">Library</a>
+        <a class="lib-link" id="studio-link" hidden href="/studio/" title="Studio Hub: every studio page (Cutting Rooms, swipes, sound cards) on this one address">Studio</a>
         <button class="active" data-view="grid">
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><rect x="0.5" y="0.5" width="4.5" height="4.5" stroke="currentColor"/><rect x="7" y="0.5" width="4.5" height="4.5" stroke="currentColor"/><rect x="0.5" y="7" width="4.5" height="4.5" stroke="currentColor"/><rect x="7" y="7" width="4.5" height="4.5" stroke="currentColor"/></svg>
           Grid
@@ -1460,24 +1612,38 @@ body.sidebar-collapsed .sidebar-show { display: none; }
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><rect x="0.5" y="0.5" width="3" height="11" rx="1" stroke="currentColor"/><rect x="4.5" y="0.5" width="3" height="8" rx="1" stroke="currentColor"/><rect x="8.5" y="0.5" width="3" height="5" rx="1" stroke="currentColor"/></svg>
           Board
         </button>
+        <button data-view="canvas" title="Canvas — lay this folder's assets out on a free board with notes, sections and prompt drafts">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><rect x="0.5" y="0.5" width="4" height="3" rx="1" stroke="currentColor"/><rect x="7.5" y="3" width="4" height="3" rx="1" stroke="currentColor"/><rect x="2.5" y="8.5" width="4" height="3" rx="1" stroke="currentColor"/><path d="M4.5 2H9.5V3M4.5 8.5V6H7.5" stroke="currentColor"/></svg>
+          Canvas
+        </button>
       </div>
       <label class="latest-toggle" title="Group versions by shot — shows a cover card with a count badge">
         <input type="checkbox" id="chk-latest-only" checked> Stack versions
       </label>
+      <button class="more-trigger" popovertarget="gallery-tools" title="Gallery tools" aria-label="Gallery tools">•••</button>
+      <div id="gallery-tools" popover>
       <button class="latest-toggle" id="btn-folder-visibility" title="Choose folders to hide from this project">Folders</button>
       <label class="latest-toggle" title="Include folders hidden from this project">
         <input type="checkbox" id="chk-show-hidden"> Show hidden
       </label>
+      <!-- PICKS 2026-12-04: shown only while server.json names an active collection. -->
+      <label class="latest-toggle" id="pick-only-label" hidden title="Show only this episode's shots picked for the active collection">
+        <input type="checkbox" id="chk-pick-only"> <span id="pick-only-name">Picks</span> only
+      </label>
+      <button class="latest-toggle picks-pill" id="btn-picks" hidden title="Picks from every pinned episode, by slot">
+        <span class="pk-dot"></span><span id="picks-name">Picks</span><b id="picks-count">0</b>
+      </button>
       <button class="icon-btn fires-pill" id="btn-fires" title="Active wrapper fires" style="position: relative; display: none;">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 1 C 9 4 12 5 12 9 a 4 4 0 0 1 -8 0 c 0 -3 2 -5 4 -8 z" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>
         <span class="fires-count" id="fires-count">0</span>
       </button>
-      <button class="icon-btn" id="btn-import-hf" title="Import from Higgsfield asset URL" style="position: relative;">
+      <button class="icon-btn" id="btn-import-hf" title="Import from Higgsfield asset URL" style="position: relative;">Import from Higgsfield
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 2 V10 M5 7 L8 10 L11 7 M3 12 V13 H13 V12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
       </button>
-      <button class="icon-btn" id="btn-rescan" title="Rescan working folder">
+      <button class="icon-btn" id="btn-rescan" title="Rescan working folder">Rescan folder
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89 M13.5 2.5 V5 H11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/></svg>
       </button>
+      </div>
     </div>
 
     <!-- Import-from-HF popover (anchored below #btn-import-hf, hidden by default) -->
@@ -1559,9 +1725,10 @@ body.sidebar-collapsed .sidebar-show { display: none; }
       <div class="side-group">
         <div class="side-label">Media</div>
         <div class="seg" id="filter-media">
-          <button class="active" data-media="">Both</button>
+          <button class="active" data-media="">All</button>
           <button data-media="image">Image</button>
           <button data-media="video">Video</button>
+          <button data-media="audio">Audio</button>
         </div>
         <div class="toggle-row">
           <span>Has prompt</span>
@@ -1660,6 +1827,7 @@ body.sidebar-collapsed .sidebar-show { display: none; }
 
       <!-- Review Board (Kanban) — status columns, drag to change status -->
       <div id="board-root" style="display:none"></div>
+      <div id="canvas-root" style="display:none"><iframe id="canvas-frame" title="Canvas" style="width:100%;height:100%;border:0;display:block"></iframe></div>
     </main>
 
     <!-- Compare overlay — shows 2-4 selected assets side by side for quick A/B judging -->
@@ -1720,6 +1888,7 @@ body.sidebar-collapsed .sidebar-show { display: none; }
       <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     </button>
     <span class="lb-info" id="lb-info">—</span>
+    <span class="lb-picks" id="lb-picks"></span>
 
     <button class="lb-btn icon" id="lb-prev" title="Previous (←)">
       <svg width="12" height="12" viewBox="0 0 12 12"><path d="M7.5 2 L3.5 6 L7.5 10" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1784,13 +1953,25 @@ body.sidebar-collapsed .sidebar-show { display: none; }
   </div>
 </div>
 
+<!-- Picks panel (2026-12-04) — same frame as the fires panel: every slot of the
+     active collection with its picks from all pinned episodes. -->
+<div class="fires-panel picks-panel" id="picks-panel" hidden>
+  <div class="fires-panel-head">
+    <span class="fires-panel-title"><span id="picks-panel-title">Picks</span> <span class="dim" id="picks-panel-count"></span></span>
+    <button class="icon-btn" id="picks-panel-close" title="Close">
+      <svg width="13" height="13" viewBox="0 0 14 14"><path d="M3 3 L11 11 M11 3 L3 11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div class="fires-list" id="picks-list"></div>
+</div>
+
 <!-- Folder switch overlay — replaces window.prompt() which Chrome handles
      inconsistently on Mac (the dialog is easy to miss / dismiss). -->
 <div class="folder-overlay" id="folder-overlay" hidden>
   <div class="folder-dialog">
     <div class="folder-dialog-head">Switch working folder</div>
     <div class="folder-dialog-sub">Paste an absolute path (drag a folder from Finder works too)</div>
-    <input type="text" id="folder-input" placeholder="/Users/ayo/Desktop/Client/Dave/BTW/EP9" autocomplete="off" spellcheck="false">
+    <input type="text" id="folder-input" placeholder="/path/to/working-folder" autocomplete="off" spellcheck="false">
     <div class="folder-recent" id="folder-recent"></div>
     <div class="folder-dialog-foot">
       <button class="folder-cancel" id="folder-cancel">Cancel</button>
@@ -1939,9 +2120,9 @@ const state = {
   folder: null,
   facets: {},
   totalAssets: 0,
-  filters: { status: '', source_type: '', model: '', workflow: '', scene: '', shot_id: '', media_type: '', aspect: '', has_prompt: false, has_sidecar: false, q: '', seen_after: '' },
+  filters: { stage: '', craft: '', status: '', source_type: '', model: '', workflow: '', scene: '', shot_id: '', media_type: '', aspect: '', has_prompt: false, has_sidecar: false, q: '', seen_after: '' },
   latestOnly: false,
-  stackVersions: true,
+  stackVersions: loadPref('vc.gallery.stackVersions', '1') !== '0',
   sort: loadPref('vc.gallery.sort', 'recent'),
   items: [],
   total: 0,
@@ -1962,12 +2143,18 @@ const state = {
   boardItems: [],          // full board-scoped fetch (all statuses, filters applied)
   boardFocusId: null,      // keyboard-focused card on the board
   boardMoreOpen: false,    // whether the collapsed "More" (alternate/legacy) lane is shown
+  // PICKS 2026-12-04: the active collection from /api/collections ({id,name,slots}) or null.
+  pickCollection: null,
+  pickOnly: false,         // "<collection> only" toggle: grid shows this episode's picks
 };
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 async function api(path, opts = {}) {
+  if (state.folder && opts.method && path.startsWith('/api/assets/')) {
+    opts.headers = {...opts.headers, 'X-Gallery-Folder': encodeURIComponent(state.folder)};
+  }
   if (/^\/api\/(assets|scenes|facets)(\?|$)/.test(path) && $('#chk-show-hidden')?.checked) {
     path += (path.includes('?') ? '&' : '?') + 'show_hidden=1';
   }
@@ -2061,7 +2248,7 @@ function pathFolder(p) {
 
 function cardAR() { return DEFAULT_AR; }
 
-const PREF_KEYS = { sidebar: 'vc.gallery.sidebarCollapsed', density: 'vc.gallery.density', sort: 'vc.gallery.sort' };
+const PREF_KEYS = { sidebar: 'vc.gallery.sidebarCollapsed', density: 'vc.gallery.density', sort: 'vc.gallery.sort', stackVersions: 'vc.gallery.stackVersions' };
 
 function loadPref(k, fallback) {
   try { const v = localStorage.getItem(k); return v === null ? fallback : v; }
@@ -2092,7 +2279,7 @@ function renderStatusFilters() {
   for (const s of STATUSES) {
     const count = (state.facets.status && state.facets.status[s.key]) || 0;
     const row = document.createElement('div');
-    row.className = 'filter-row' + (state.filters.status === s.key ? ' active' : '');
+    row.className = 'filter-row' + (filterList(state.filters.status).includes(s.key) ? ' active' : '');
     row.dataset.status = s.key;
     const swStyle = s.dark ? `background:${s.swatch}; border-color:rgba(0,0,0,0.18)` : `background:${s.swatch}`;
     row.innerHTML = `<span class="left"><span class="swatch" style="${swStyle}"></span>${s.label}</span><span class="count">${count.toLocaleString()}</span>`;
@@ -2127,7 +2314,7 @@ function renderSourceFilters() {
   for (const t of SOURCE_TYPES) {
     const count = t.key === '' ? state.totalAssets : ((state.facets.source_type && state.facets.source_type[t.key]) || 0);
     const row = document.createElement('div');
-    const isActive = state.filters.source_type === t.key || (t.key === '' && !state.filters.source_type);
+    const isActive = filterList(state.filters.source_type).includes(t.key) || (t.key === '' && !state.filters.source_type);
     row.className = 'filter-row' + (isActive ? ' active' : '');
     row.dataset.sourceType = t.key;
     row.innerHTML = `<span class="left"><span class="swatch" style="background:transparent; border-style:dashed"></span>${t.label}</span><span class="count">${count.toLocaleString()}</span>`;
@@ -2152,7 +2339,7 @@ function renderRefinements() {
     const sel = $(id);
     const label = $(labelId);
     const keys = Object.keys(dict || {}).sort((a, b) => (dict[b] - dict[a]));
-    sel.innerHTML = `<option value="">${placeholder}</option>` + keys.map(k => `<option value="${k}" ${k === currentValue ? 'selected' : ''}>${k} · ${dict[k]}</option>`).join('');
+    sel.innerHTML = `<option value="">${placeholder}</option>` + keys.map(k => `<option value="${escapeHtml(k)}" ${k === currentValue ? 'selected' : ''}>${escapeHtml(k)} · ${dict[k]}</option>`).join('');
     label.textContent = currentValue ? currentValue : placeholder;
     label.classList.toggle('ph', !currentValue);
   };
@@ -2163,7 +2350,7 @@ function renderRefinements() {
   // Keep the media-type segmented buttons in sync too, so a media filter set
   // from the top hub (or a preset) lights up the correct sidebar button.
   $$('#filter-media button').forEach(b => {
-    b.classList.toggle('active', b.dataset.media === state.filters.media_type);
+    b.classList.toggle('active', (filterList(state.filters.media_type).includes(b.dataset.media) || (!b.dataset.media && !state.filters.media_type)));
   });
   renderShotBrowser();
 }
@@ -2177,7 +2364,7 @@ function renderShotBrowser() {
   countEl.textContent = keys.length ? `(${keys.length})` : '';
   if (!keys.length) { el.innerHTML = '<span class="dim" style="font-size:12px;padding:4px">No shot IDs tagged yet</span>'; return; }
   el.innerHTML = keys.map(k => {
-    const active = state.filters.shot_id === k ? ' active' : '';
+    const active = filterList(state.filters.shot_id).includes(k) ? ' active' : '';
     return `<span class="shot-chip${active}" data-shot="${escapeHtml(k)}">${escapeHtml(k)}<span class="chip-count">${shots[k]}</span></span>`;
   }).join('');
 }
@@ -2200,6 +2387,7 @@ function cardEl(asset, idx) {
   const ar = cardAR();
   const status = STATUSES.find(s => s.key === asset.status) || STATUSES[0];
   const isVideo = asset.media_type === 'video';
+  const isAudio = asset.media_type === 'audio';
   const isOrphan = !asset.has_sidecar;
   // Issue #26 — draft cards render a text preview of the prompt instead of a black thumbnail.
   // Status-gated to 'draft' / 'firing' (no file yet). All other statuses keep the image/video thumb.
@@ -2215,8 +2403,9 @@ function cardEl(asset, idx) {
   // "unassigned" even though the asset IS assigned to a scene. Show the scene name instead.
   const shotLabel = asset.shot_id
     || asset.scene
+    || (isAudio ? (asset.filename || '').replace(/\.[^.]+$/, '') : '')
     || (isOrphan ? '— unassigned' : (asset.filename || '').slice(0, 14) + ((asset.filename || '').length > 14 ? '…' : ''));
-  const shotStyle = (asset.shot_id || asset.scene) ? '' : 'style="color:#8a877f"';
+  const shotStyle = (asset.shot_id || asset.scene || isAudio) ? '' : 'style="color:#8a877f"';
 
   // Draft card (status=draft|firing): redesigned 2026-05-20 per director feedback.
   // Use first ref image as the thumbnail so the card is anchored on the most
@@ -2263,10 +2452,11 @@ function cardEl(asset, idx) {
       <div class="thumb ${ar}">
         ${thumbInner}
         <span class="badge" data-status="${escapeHtml(asset.status)}"><span class="dot"></span>${escapeHtml(status.label)}</span>
-        ${asset._stack ? `<span class="stack-badge${asset._stack.needsAttention ? ' attention' : ''}">${asset._stack.count}v</span>` : ''}
+        ${asset._stack ? `<span class="stack-badge${asset._stack.needsAttention ? ' attention' : ''}">${asset._stack.label}</span>` : ''}
         ${isVideo && !isDraftCard ? '<span class="video-mark"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M3 1.5 L8 5 L3 8.5 Z" fill="currentColor"/></svg></span>' : ''}
         ${isVideo && asset.has_audio === true ? '<span class="audio-badge" title="Has audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></span>' : ''}${isVideo && asset.has_audio === false ? '<span class="audio-badge silent" title="Silent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg></span>' : ''}
-        ${isVideo && asset.duration_sec ? `<span class="duration">${fmtDuration(asset.duration_sec)}</span>` : ''}
+        ${(isVideo || isAudio) && asset.duration_sec ? `<span class="duration">${fmtDuration(asset.duration_sec)}</span>` : ''}
+        ${isAudio && !isDraftCard ? '<span class="audio-mark" title="Audio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span><button class="audio-play" type="button" title="Play" aria-label="Play audio"><svg viewBox="0 0 16 16"><path d="M5 3 L13 8 L5 13 Z" fill="currentColor"/></svg></button><span class="audio-progress"></span>' : ''}
         <span class="card-id-chip" data-copy-id="${asset.id}" title="Click to copy #${asset.id}">#${asset.id}</span>
         <div class="quick">
           <button data-q="accepted" title="Accept">A</button>
@@ -2274,6 +2464,7 @@ function cardEl(asset, idx) {
           <button data-q="revise" title="Revise">V</button>
           <button data-q="hero" title="Hero">H</button>
         </div>
+        ${isDraftCard ? '' : `<div class="pick-slots">${pickButtons(asset, '')}</div>`}
       </div>
     </div>
     <div class="card-foot">
@@ -2353,6 +2544,15 @@ function cardEl(asset, idx) {
       } catch { flashToast('Copy failed', 'error'); }
     });
   }
+  // AUDIO-PREVIEW: click the play button to listen in place; one sound at a time.
+  if (isAudio && asset.media_url && !isDraftCard) {
+    const btn = a.querySelector('.audio-play');
+    const bar = a.querySelector('.audio-progress');
+    btn?.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      cardAudioToggle(asset.media_url, btn, bar);
+    });
+  }
   // QoL: hover-to-play video preview directly on the card. No clicking-through
   // to the drawer needed for a quick scan-through. Mutes + loops by default.
   // Skip for drafts — no file yet, would just 404 on /media/<id>.
@@ -2382,6 +2582,46 @@ function cardEl(asset, idx) {
   return a;
 }
 
+// AUDIO-PREVIEW: single page-wide player so starting one clip stops the last.
+// COPY-NAME: one delegated handler for the drawer's "Copy name" button.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.copy-name');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const txt = b.dataset.copy || '';
+  const done = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy name'; }, 1200); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(done, () => fallbackCopy(txt, done));
+  else fallbackCopy(txt, done);
+});
+function fallbackCopy(txt, done) {
+  const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (_) {} ta.remove();
+}
+const CARD_PLAY_ICON = '<svg viewBox="0 0 16 16"><path d="M5 3 L13 8 L5 13 Z" fill="currentColor"/></svg>';
+const CARD_PAUSE_ICON = '<svg viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" fill="currentColor"/><rect x="9" y="3" width="3" height="10" fill="currentColor"/></svg>';
+const cardAudio = { el: null, btn: null, bar: null, url: '' };
+function cardAudioStop() {
+  if (cardAudio.el) { cardAudio.el.pause(); cardAudio.el.src = ''; }
+  if (cardAudio.btn) { cardAudio.btn.innerHTML = CARD_PLAY_ICON; cardAudio.btn.title = 'Play'; }
+  if (cardAudio.bar) cardAudio.bar.style.width = '0';
+  Object.assign(cardAudio, { el: null, btn: null, bar: null, url: '' });
+}
+function cardAudioToggle(url, btn, bar) {
+  if (cardAudio.btn === btn && cardAudio.el) {
+    if (cardAudio.el.paused) { cardAudio.el.play().catch(() => {}); btn.innerHTML = CARD_PAUSE_ICON; btn.title = 'Pause'; }
+    else { cardAudio.el.pause(); btn.innerHTML = CARD_PLAY_ICON; btn.title = 'Play'; }
+    return;
+  }
+  cardAudioStop();
+  const el = new Audio(url);
+  el.preload = 'auto';
+  el.addEventListener('timeupdate', () => { if (bar && el.duration) bar.style.width = `${(el.currentTime / el.duration) * 100}%`; });
+  el.addEventListener('ended', () => { if (cardAudio.el === el) cardAudioStop(); });
+  Object.assign(cardAudio, { el, btn, bar, url });
+  btn.innerHTML = CARD_PAUSE_ICON; btn.title = 'Pause';
+  el.play().catch(() => cardAudioStop());
+}
+
 // Shared shot-grouping primitive — factored out of renderGrid (was inline at
 // the old lines 2081–2123) so BOTH the grid (stacked covers) and the board
 // (individual sibling cards, adjacency by shot) use ONE source of truth for
@@ -2394,11 +2634,14 @@ function cardEl(asset, idx) {
 //     stackedItems[cover|orphan…]           — grid's stacked render list
 //                                              (covers carry ._stack; sorted)
 function groupByShot(items) {
-  const grouped = {};
+  // The same shot can have a design, a blocking preview and finished takes.
+  // A bulk action on one stack must not change another stage.
+
+  const grouped = Object.create(null);
   const ungrouped = [];
   const order = []; // preserve first-seen order of shot_ids
   items.forEach(item => {
-    const sid = item.shot_id;
+    const sid = item.shot_id && reviewStackKey(item);
     if (sid) {
       if (!grouped[sid]) { grouped[sid] = []; order.push(sid); }
       grouped[sid].push(item);
@@ -2406,6 +2649,7 @@ function groupByShot(items) {
       ungrouped.push(item);
     }
   });
+  const recentKey = m => Math.max(m.first_seen_at || 0,m.file_modified_at || 0);
   const STATUS_RANK = {hero: 0, accepted: 1, alternate: 2, review: 3, revise: 4, rejected: 5, firing: 6, draft: 7};
   const stackedItems = [];
   order.forEach(sid => {
@@ -2415,27 +2659,28 @@ function groupByShot(items) {
       const bRank = STATUS_RANK[best.status] ?? 9;
       const mRank = STATUS_RANK[m.status] ?? 9;
       if (mRank < bRank) return m;
-      if (mRank === bRank && (m.first_seen_at || 0) > (best.first_seen_at || 0)) return m;
+      const vid = (m.media_type === 'video') - (best.media_type === 'video');   // same rule as the Canvas card: a video beats its frames
+      if (mRank === bRank && vid > 0) return m;
+      if (mRank === bRank && vid === 0 && (recentKey(m) > recentKey(best) || (recentKey(m) === recentKey(best) && (m.file_modified_at || 0) > (best.file_modified_at || 0)))) return m;
       return best;
     });
-    cover._stack = { count: members.length, members: members, shot_id: sid };
+    if (members.length === 1) { stackedItems.push(cover); return; }
+    const versions = new Set(members.map(m => m.filename?.match(/(?:^|[^a-z0-9])v(\d{2,4}[a-z]?)(?!\d)/i)?.[1]?.toLowerCase()).filter(Boolean));
+    const label = versions.size ? versions.size + 'v · ' + members.length + ' files' : members.length + ' files';
+    cover._stack = { count: members.length, label, members, shot_id: cover.shot_id };
     cover._stack.needsAttention = members.some(m => m.status === 'review' || m.status === 'revise');
     stackedItems.push(cover);
   });
   ungrouped.forEach(item => stackedItems.push(item));
-  // #48: Sort stacks by newest member so new variants pull the stack to top.
-  // Match server "recent" = max(first_seen_at, file_modified_at).
-  const recentKey = (m) => Math.max(m.first_seen_at || 0, m.file_modified_at || 0);
-  stackedItems.sort((a, b) => {
-    const aTime = a._stack
-      ? Math.max(...a._stack.members.map(recentKey))
-      : recentKey(a);
-    const bTime = b._stack
-      ? Math.max(...b._stack.members.map(recentKey))
-      : recentKey(b);
-    return bTime - aTime;  // DESC — newest first
-  });
+  // Preserve the server's sort. The first matching member determines the stack's position.
+  const rank = new Map(items.map((m,i)=>[m.id,i]));
+  const pos = item => rank.get(item._stack?.members[0].id ?? item.id);
+  stackedItems.sort((a,b)=>pos(a)-pos(b));
   return { grouped, ungrouped, order, stackedItems };
+}
+
+function reviewStackKey(item) {
+  return JSON.stringify([item.scene || '', item.stage, item.craft, item.shot_id]);
 }
 
 function renderGrid(append = false) {
@@ -2445,7 +2690,8 @@ function renderGrid(append = false) {
   // after the first render.
   wireBoardMarquee(root);
   if (!append) root.innerHTML = '';
-  if (state.items.length === 0 && !state.loading) {
+  if (state.items.length === 0) {
+    state._renderItems = [];
     root.innerHTML = `<div class="empty"><h3>Nothing matches yet</h3>No assets fit those filters. Try clearing one.</div>`;
     return;
   }
@@ -2461,7 +2707,7 @@ function renderGrid(append = false) {
     state._renderItems = state.items;
   }
 
-  const grid = (!append && root.querySelector('.grid')) || (() => {
+  const grid = root.querySelector('.grid') || (() => {
     const g = document.createElement('div');
     g.className = 'grid';
     root.appendChild(g);
@@ -2475,12 +2721,13 @@ function renderGrid(append = false) {
 function renderCanvasHead() {
   const f = state.filters;
   const eyebrow = [
-    f.status ? f.status.toUpperCase() : 'ALL STATUSES',
-    f.source_type ? f.source_type.toUpperCase().replace('_', ' ') : 'ALL SOURCES',
+    f.status ? filterList(f.status).join(' / ').toUpperCase() : 'ALL STATUSES',
+    f.source_type ? filterList(f.source_type).join(' / ').toUpperCase().replace('_', ' ') : 'ALL SOURCES',
   ].join(' / ');
   $('#canvas-eyebrow').textContent = `— ${eyebrow}`;
   const heading = f.status ? STATUSES.find(s => s.key === f.status)?.label || 'Review queue' : 'Review queue';
-  $('#canvas-heading').textContent = heading;
+  const view = $('.view-toggle button.active')?.dataset.view;
+  $('#canvas-heading').textContent = ({scenes:'Segments',shots:'Shots',board:'Review board'})[view] || heading;
   const visibleCount = state.stackVersions && state._renderItems ? state._renderItems.length : state.items.length;
   const stackSuffix = state.stackVersions && state._renderItems && state._renderItems.length !== state.items.length
     ? ` (${state.items.length} cards)` : '';
@@ -2490,17 +2737,31 @@ function renderCanvasHead() {
 }
 
 // Canonical filterable properties for the top hub. Order = popover order.
-// Single value per property today; the popover is structured so a future
-// multi-select (server "is any of") is an additive change, not a rewrite.
-const FILTER_LABELS = { status: 'Status', media_type: 'Media', source_type: 'Source', model: 'Model', workflow: 'Workflow', scene: 'Segment', shot_id: 'Shot', aspect: 'Aspect', seen_after: 'New since' };
-const FILTER_PROP_ORDER = ['status', 'media_type', 'aspect', 'source_type', 'model', 'workflow', 'scene', 'shot_id'];
+function filterList(value) { return Array.isArray(value) ? value : value ? [value] : []; }
+function filterValue(values) { return values.length > 1 ? values : values[0] || ''; }
+function hasFilter([key, value]) { return filterList(value).length > 0; }
+function projectKey(name) { return 'vc-gallery.' + name + '.' + (state.folder || 'default'); }
+function syncFilterControls() {
+  $('#search').value = state.filters.q || '';
+  $('#toggle-prompt')?.classList.toggle('on', !!state.filters.has_prompt);
+  $('#toggle-sidecar')?.classList.toggle('on', !!state.filters.has_sidecar);
+  renderRefinements();
+}
+function restoreFilters() {
+  let saved = {};
+  try { saved = JSON.parse(loadPref(projectKey('filters'), '{}')) || {}; } catch {}
+  state.filters = { ...emptyFilterDefaults(), ...saved };
+  syncFilterControls();
+}
+const FILTER_LABELS = { stage:'Stage', craft:'Craft', has_prompt:'Prompt', has_sidecar:'Sidecar', q:'Search', status: 'Status', media_type: 'Media', source_type: 'Source', model: 'Model', workflow: 'Workflow', scene: 'Segment', shot_id: 'Shot', aspect: 'Aspect', seen_after: 'New since' };
+const FILTER_PROP_ORDER = ['stage', 'craft', 'scene', 'status', 'media_type', 'aspect', 'source_type', 'model', 'workflow', 'shot_id'];
 
 function renderFilterBreadcrumb() {
   const el = $('#filter-breadcrumb');
   if (!el) return;
   const f = state.filters;
   const LABELS = FILTER_LABELS;
-  const active = Object.entries(f).filter(([, v]) => v && typeof v === 'string' && v.length > 0);
+  const active = Object.entries(f).filter(hasFilter);
   // The bar is now ALWAYS shown — it hosts the "+ Filter" + Presets controls
   // even with no active filters (so the top bar is the primary place to ADD).
   el.hidden = false;
@@ -2508,7 +2769,7 @@ function renderFilterBreadcrumb() {
     ? new Date(Number(v) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : v;
   const chips = active.map(([k, v]) =>
-    `<span class="fb-chip">${LABELS[k] || k}: ${escapeHtml(fmtVal(k, v))} <span class="fb-x" data-filter="${k}">✕</span></span>`
+    `<span class="fb-chip">${LABELS[k] || k}: ${escapeHtml(v === true ? 'Yes' : fmtVal(k, filterList(v).join(', ')))} <span class="fb-x" data-filter="${k}">✕</span></span>`
   ).join('');
   // "What's new since last visit" chip (roadmap #11) — only when there ARE new
   // assets and the new-since filter isn't already applied.
@@ -2521,6 +2782,8 @@ function renderFilterBreadcrumb() {
        <button class="fb-add" id="fb-add-btn" title="Add a filter"><span class="fb-plus">+</span> Filter</button>
        <div class="fb-pop" id="fb-add-pop" hidden></div>
      </span>` +
+    ['stage','craft','scene'].filter(k => !f[k] && Object.keys(state.facets[k]||{}).length)
+      .map(k => `<button class="fb-add fb-quick" data-axis="${k}">${FILTER_LABELS[k]} ▾</button>`).join('') +
     whatsNew +
     (active.length ? '<span class="fb-label">Filtered by</span>' : '') +
     chips +
@@ -2540,24 +2803,15 @@ function renderFilterBreadcrumb() {
 //  existing breadcrumb chip system. No parallel filter state, no backend.
 // ════════════════════════════════════════════════════════════════════════
 
-// Presets persist per client+project, mirroring SCENE_ORDER_KEY's pattern.
-const FILTER_PRESETS_KEY = (() => {
-  try {
-    const url = new URL(window.location.href);
-    const c = url.searchParams.get('client') || 'default';
-    const p = url.searchParams.get('project') || 'default';
-    return `vc-gallery.filter-presets.${c}.${p}`;
-  } catch { return 'vc-gallery.filter-presets.default'; }
-})();
-
+// Presets persist per client+project, mirroring projectKey('scene-order')'s pattern.
 function loadFilterPresets() {
   try {
-    const arr = JSON.parse(localStorage.getItem(FILTER_PRESETS_KEY) || '[]');
+    const arr = JSON.parse(readProjectPref('filter-presets') || '[]');
     return Array.isArray(arr) ? arr : [];
   } catch { return []; }
 }
 function saveFilterPresets(arr) {
-  try { localStorage.setItem(FILTER_PRESETS_KEY, JSON.stringify(arr)); } catch {}
+  try { localStorage.setItem(projectKey('filter-presets'), JSON.stringify(arr)); } catch {}
 }
 
 // Empty defaults so applying a preset clears any property the preset omits.
@@ -2573,6 +2827,7 @@ function emptyFilterDefaults() {
 // values, refresh the active view, and resync the sidebar selects.
 function applyFilterPreset(filters) {
   state.filters = { ...emptyFilterDefaults(), ...(filters || {}) };
+  syncFilterControls();
   refresh();
   // refresh() re-renders status/source sidebar filters + the breadcrumb, but
   // NOT the model/workflow/scene <select>s — sync those explicitly.
@@ -2627,41 +2882,35 @@ function renderAddPropertyMenu() {
   });
 }
 
-// Render the value level for a chosen property. Picking a value sets the
-// single-value filter and refreshes (chip appears via the breadcrumb).
+// Stage changes locally until Apply so a refresh never clears half a selection.
 function renderAddValueMenu(prop) {
   const pop = $('#fb-add-pop');
-  if (!pop) return;
   const dict = state.facets[prop] || {};
-  const isStatus = prop === 'status';
-  const keys = Object.keys(dict).sort((a, b) => (dict[b] - dict[a]));  // by count desc
-  const current = state.filters[prop];
-  // value rows. Wrapped per-row (not a bare <option>) so a future multi-select
-  // (checkbox per value → array) is a localized change here, not a rewrite.
-  const rows = keys.map(val => {
-    const swatch = isStatus
-      ? `<span class="fb-pop-swatch" style="background:${(STATUSES.find(s => s.key === val) || {}).swatch || 'var(--surface-soft)'}"></span>`
-      : '';
-    return `<button class="fb-pop-row ${val === current ? 'is-current' : ''}" data-prop="${prop}" data-val="${escapeHtml(val)}">
-      ${swatch}<span>${escapeHtml(val)}</span><span class="fb-pop-count">${dict[val]}</span>
-    </button>`;
-  }).join('');
-  const clearRow = current
-    ? `<button class="fb-pop-row" data-prop="${prop}" data-val=""><span style="color:#9b988f">— clear ${escapeHtml(FILTER_LABELS[prop] || prop)}</span></button>`
-    : '';
-  pop.innerHTML =
-    `<div class="fb-pop-head"><span class="fb-pop-back" id="fb-pop-back">← </span>${escapeHtml(FILTER_LABELS[prop] || prop)}</div>` +
-    (rows || `<div class="fb-pop-empty">No values.</div>`) + clearRow;
-  pop.querySelector('#fb-pop-back')?.addEventListener('click', renderAddPropertyMenu);
-  pop.querySelectorAll('.fb-pop-row[data-val]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.filters[prop] = btn.dataset.val;   // single value (multi = future)
-      refresh();
-      // status/source/media re-render via refresh(); sync model/workflow/scene selects too
-      renderRefinements();
-      closeFilterPopovers();
-    });
+  const current = new Set(filterList(state.filters[prop]));
+  const keys = [...new Set([...Object.keys(dict), ...current])];
+  pop.innerHTML = `<div class="fb-pop-head"><button id="fb-pop-back">← Filters</button> / ${FILTER_LABELS[prop]}</div>
+    ${keys.length > 9 ? '<input id="fb-find" placeholder="Find a value" aria-label="Find a value">' : ''}
+    <div class="fb-values">${keys.map(val => `<label class="fb-pop-row">
+      <input type="checkbox" value="${escapeHtml(val)}" ${current.has(val)?'checked':''}>
+      <span>${escapeHtml(val)}</span><span class="fb-pop-count">${dict[val]||0}</span></label>`).join('')}</div>
+    <div class="fb-actions"><button id="fb-none">Clear</button><button id="fb-apply">Apply</button></div>`;
+  $('#fb-pop-back').onclick = renderAddPropertyMenu;
+  const boxes = Array.from(pop.querySelectorAll('[type=checkbox]'));
+  const label = () => { $('#fb-apply').textContent = current.size ? 'Apply ('+current.size+')' : 'Show all'; };
+  boxes.forEach(box => box.onchange = () => {
+    if (box.checked) current.add(box.value); else current.delete(box.value);
+    label();
   });
+  $('#fb-none').onclick = () => { current.clear(); boxes.forEach(b => b.checked=false); label(); };
+  $('#fb-apply').onclick = () => {
+    state.filters[prop] = filterValue([...current]);
+    closeFilterPopovers(); refresh();
+  };
+  const find = $('#fb-find');
+  if (find) find.oninput = () => boxes.forEach(b => {
+    b.parentElement.style.display = b.value.toLowerCase().includes(find.value.toLowerCase()) ? '' : 'none';
+  });
+  label();
 }
 
 // Render the Presets popover: saved list (apply / delete) + an inline save row.
@@ -2676,7 +2925,7 @@ function renderPresetsMenu() {
       </div>`).join('')
     : `<div class="fb-pop-empty">No saved presets yet.</div>`;
   // disable Save when no filters are active (nothing to snapshot)
-  const hasActive = Object.entries(state.filters).some(([, v]) => v && typeof v === 'string' && v.length > 0);
+  const hasActive = Object.entries(state.filters).some(hasFilter);
   pop.innerHTML =
     `<div class="fb-pop-head">Saved views</div>` + list +
     `<div class="fb-preset-save">
@@ -2706,10 +2955,10 @@ function renderPresetsMenu() {
   const doSave = () => {
     const name = (input.value || '').trim();
     if (!name) { input.focus(); return; }
-    // snapshot only the active (non-empty) string filters
+    // Include multi-select values and boolean filters.
     const snap = {};
     Object.entries(state.filters).forEach(([k, v]) => {
-      if (v && typeof v === 'string' && v.length > 0) snap[k] = v;
+      if (hasFilter([k, v])) snap[k] = v;
     });
     const arr = loadFilterPresets();
     const existingIdx = arr.findIndex(p => p.name === name);
@@ -2729,6 +2978,11 @@ function renderPresetsMenu() {
 // Wire the two hub triggers. Called every renderFilterBreadcrumb (the bar's
 // innerHTML is replaced each time), so we (re)attach to the fresh buttons.
 function wireFilterHub() {
+  $$('.fb-quick').forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    renderAddValueMenu(btn.dataset.axis);
+    openFilterPopover($('#fb-add-pop'));
+  });
   const addBtn = $('#fb-add-btn');
   if (addBtn) addBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2769,6 +3023,34 @@ function syncSelectionToServer() {
   }).catch(() => {});
 }
 
+function visibleReviewCards() {
+  const view = $('.view-toggle button.active')?.dataset.view;
+  const selector = {grid:'#grid-root .card', board:'#board-root .card',
+                    scenes:'#scenes-root .scene-card',shots:'#shots-root .shot-version'}[view];
+  return selector ? $$(selector) : [];
+}
+
+function selectedFiles() {
+  const visible = new Set(visibleReviewCards().map(c=>Number(c.dataset.id)));
+  const stacks = new Map();
+  if ($('.view-toggle button.active')?.dataset.view === 'grid' && state.stackVersions) {
+    for (const a of state._renderItems || []) if (a._stack) stacks.set(a.id, a._stack.members);
+  }
+  const files = new Set();
+  for (const id of state.multiSelection) {
+    if (!visible.has(id)) continue;
+    if (stacks.has(id)) stacks.get(id).forEach(m=>files.add(m.id));
+    else files.add(id);
+  }
+  return files;
+}
+
+function paintSelection() {
+  visibleReviewCards().forEach(c => c.classList.toggle('multi-selected', state.multiSelection.has(Number(c.dataset.id))));
+  renderMultiSelectChrome();
+  syncSelectionToServer();
+}
+
 function handleCardClick(id, ev) {
   // Cmd/Ctrl+click → toggle in multi-selection
   if (ev && (ev.metaKey || ev.ctrlKey)) {
@@ -2778,11 +3060,7 @@ function handleCardClick(id, ev) {
       state.multiSelection.add(id);
     }
     state.lastMultiAnchor = id;
-    renderMultiSelectChrome();
-    // Update visual ring without re-rendering the whole grid
-    const card = document.querySelector(`.card[data-id="${id}"]`);
-    if (card) card.classList.toggle('multi-selected', state.multiSelection.has(id));
-    syncSelectionToServer();
+    paintSelection();
     return;
   }
   // Shift+click with no anchor yet → start the selection here (Finder/
@@ -2791,22 +3069,15 @@ function handleCardClick(id, ev) {
   if (ev && ev.shiftKey && state.lastMultiAnchor == null) {
     state.multiSelection.add(id);
     state.lastMultiAnchor = id;
-    renderMultiSelectChrome();
-    const card = document.querySelector(`.card[data-id="${id}"]`);
-    if (card) card.classList.add('multi-selected');
-    syncSelectionToServer();
+    paintSelection();
     return;
   }
-  // Shift+click → range select from last anchor (visible items only)
-  if (ev && ev.shiftKey && state.lastMultiAnchor != null) {
-    const a = state.items.findIndex(x => x.id === state.lastMultiAnchor);
-    const b = state.items.findIndex(x => x.id === id);
+  if (ev?.shiftKey) {
+    const ids = visibleReviewCards().map(c=>Number(c.dataset.id));
+    const a = ids.indexOf(state.lastMultiAnchor), b = ids.indexOf(id);
     if (a >= 0 && b >= 0) {
-      const [lo, hi] = a < b ? [a, b] : [b, a];
-      for (let i = lo; i <= hi; i++) state.multiSelection.add(state.items[i].id);
-      renderMultiSelectChrome();
-      $$('.card').forEach(c => c.classList.toggle('multi-selected', state.multiSelection.has(Number(c.dataset.id))));
-      syncSelectionToServer();
+      ids.slice(Math.min(a,b),Math.max(a,b)+1).forEach(x=>state.multiSelection.add(x));
+      paintSelection();
       return;
     }
   }
@@ -2818,18 +3089,15 @@ function handleCardClick(id, ev) {
 }
 
 function selectAllVisible() {
-  const items = state._renderItems || state.items;
-  items.forEach(a => state.multiSelection.add(a.id));
-  renderMultiSelectChrome();
-  $$('.card').forEach(c => c.classList.toggle('multi-selected', state.multiSelection.has(Number(c.dataset.id))));
-  syncSelectionToServer();
+  state.multiSelection = new Set(visibleReviewCards().map(c=>Number(c.dataset.id)));
+  paintSelection();
 }
 
 function clearMultiSelection() {
   if (state.multiSelection.size === 0) return;
   state.multiSelection.clear();
   state.lastMultiAnchor = null;
-  $$('.card.multi-selected').forEach(c => c.classList.remove('multi-selected'));
+  $$('.multi-selected').forEach(c => c.classList.remove('multi-selected'));
   renderMultiSelectChrome();
   syncSelectionToServer();
 }
@@ -2840,9 +3108,8 @@ function renderMultiSelectChrome() {
   if (!bar) return;
   if (count > 0) {
     bar.hidden = false;
-    const loadedItems = (state._renderItems || state.items).length;
-    const suffix = (state.items.length < state.total) ? ` (of ${loadedItems} loaded)` : '';
-    bar.querySelector('.ms-count').textContent = `${count} selected${suffix}`;
+    const files = selectedFiles().size;
+    bar.querySelector('.ms-count').textContent = files === count ? count+' selected' : count+' cards · '+files+' files';
     renderMsSegmentOptions();
   } else {
     bar.hidden = true;
@@ -2915,9 +3182,39 @@ function setupDrawerSections(body) {
   });
 }
 
+// Navigation on Canvas follows the board, even when its asset is beyond the Grid page.
+function drawerItems() { return state.canvasDrawer?.items || state.items; }
+window.openCanvasAsset = (source, id, context) => {
+  if (source !== $('#canvas-frame').contentWindow || !document.body.classList.contains('view-canvas')) return;
+  if (context.folder !== state.folder) {
+    flashToast('The project changed. Reload Gallery.', 'error');
+    return;
+  }
+  state.canvasDrawer = context;
+  selectAsset(id);
+  $('#drawer').tabIndex = -1;
+  $('#drawer').focus({preventScroll:true});
+};
+window.refreshCanvasDrawer = (source, makeContext) => {
+  if (!state.canvasDrawer || source !== $('#canvas-frame').contentWindow) return;
+  const context = makeContext();
+  if (context.folder !== state.folder) return;
+  state.canvasDrawer = context;
+  state.selectedIndex = context.items.findIndex(a => a.id === state.selectedId);
+  if (state.selectedIndex < 0) return;
+  const position = $('#drawer-pos').firstChild;
+  if (position?.nodeType === Node.TEXT_NODE)
+    position.nodeValue = (state.selectedIndex + 1) + ' / ' + context.items.length + ' ';
+};
+window.closeCanvasAsset = source => {
+  if (state.canvasDrawer && source === $('#canvas-frame').contentWindow) closeDrawer();
+};
+let drawerRequest = 0;
 async function selectAsset(id) {
   state.selectedId = id;
-  state.selectedIndex = state.items.findIndex(a => a.id === id);
+  state.selectedIndex = drawerItems().findIndex(a => a.id === id);
+  state.canvasDrawer?.highlight(id);
+  $('#drawer').scrollTop = 0;
   $$('.card').forEach(c => c.classList.toggle('selected', Number(c.dataset.id) === id));
   $('#drawer').classList.remove('hidden');
   document.body.classList.remove('drawer-hidden');
@@ -2927,6 +3224,12 @@ async function selectAsset(id) {
 }
 
 function closeDrawer() {
+  ++drawerRequest;
+  const fromCanvas = !!state.canvasDrawer;
+  state.canvasDrawer = null;
+  state.drawerAsset = null;
+  $$('#preview video,#preview audio').forEach(el=>el.pause());
+  if (fromCanvas && document.body.classList.contains('view-canvas')) $('#canvas-frame').contentWindow?.focus();
   $('#drawer').classList.add('hidden');
   document.body.classList.add('drawer-hidden');
   state.selectedId = null;
@@ -2937,6 +3240,7 @@ function closeDrawer() {
 }
 
 async function fillDrawer(id) {
+  const request = ++drawerRequest;
   let asset;
   try {
     asset = await api(`/api/assets/${id}`);
@@ -2944,9 +3248,14 @@ async function fillDrawer(id) {
     flashToast(`Couldn't load asset: ${e.message}`, 'error');
     return;
   }
-  // Preview
+  if (request !== drawerRequest || state.selectedId !== id) return;
+  state.drawerAsset = asset;
+  const related = state.canvasDrawer?.related(id);
+  const links = [['Made from', related?.inputs],['Used by', related?.outputs]]
+    .filter(([, list]) => list?.length)
+    .map(([name,list]) => `<div class="meta-row"><span class="k">${name}</span><span class="v">${list.map(escapeHtml).join(' · ')}</span></div>`).join('');
   const preview = $('#preview');
-  preview.querySelectorAll('img, video, .draft-preview-placeholder').forEach(el => el.remove());
+  preview.querySelectorAll('img, video, audio, .draft-preview-placeholder').forEach(el => el.remove());
   const isDraftPreview = asset.status === 'draft' || asset.status === 'firing';
   if (isDraftPreview) {
     // Drafts have no rendered media yet — render a styled placeholder instead
@@ -2964,6 +3273,22 @@ async function fillDrawer(id) {
       <div class="dpp-meta">${escapeHtml(asset.model || 'model TBD')}${refsCount ? ' · ' + refsCount + ' ref' + (refsCount === 1 ? '' : 's') : ' · no refs'}</div>
     `;
     preview.prepend(placeholder);
+  } else if (asset.media_type === 'audio') {
+    // AUDIO-PREVIEW: waveform picture + native player (not autoplayed; sound needs a click).
+    cardAudioStop();
+    const au = document.createElement('audio');
+    au.id = 'drawer-audio';
+    au.controls = true;
+    au.preload = 'metadata';
+    au.src = asset.media_url;
+    preview.prepend(au);
+    if (asset.thumb_url) {
+      const wave = document.createElement('img');
+      wave.className = 'audio-wave';
+      wave.src = asset.thumb_url;
+      wave.alt = '';
+      preview.prepend(wave);
+    }
   } else if (asset.media_type === 'video') {
     const v = document.createElement('video');
     v.id = 'drawer-video';
@@ -2999,9 +3324,10 @@ async function fillDrawer(id) {
     sidecarBtnHdr.disabled = !asset.has_sidecar;
     sidecarBtnHdr.title = asset.has_sidecar ? 'Open sidecar' : 'No sidecar — use Copy Path below';
   }
+  const drawerCount = state.canvasDrawer?.items.length ?? state.total;
   $('#drawer-pos').innerHTML = (state.selectedIndex >= 0
-    ? `${state.selectedIndex + 1} / ${state.total}`
-    : `— / ${state.total}`)
+    ? `${state.selectedIndex + 1} / ${drawerCount}`
+    : `— / ${drawerCount}`)
     + ` <span class="asset-id-chip" data-copy-id="${asset.id}" title="Click to copy #${asset.id}">#${asset.id}</span>`;
   // Click the always-visible drawer #id chip to copy it (the card chip is
   // hover-only) — quoting #ids in chat/handoff is a constant need.
@@ -3106,6 +3432,7 @@ async function fillDrawer(id) {
     <div class="flag-block status-${escapeHtml(asset.status)}">
       <span class="eyebrow">— ${escapeHtml(eyebrowTxt)}</span>
       <h2 class="d-title">${escapeHtml(asset.shot_id || asset.filename)}</h2>
+      ${asset.filename ? `<button type="button" class="copy-name" data-copy="${escapeHtml(asset.filename.replace(/\.[^.]+$/, ''))}" title="Copy filename without extension">Copy name</button>` : ''}
       <p class="d-sub">${escapeHtml(sceneLabel)}${subParts.length ? ' · ' + escapeHtml(subParts.join(' · ')) : ''}</p>
     </div>
 
@@ -3118,6 +3445,11 @@ async function fillDrawer(id) {
 
     <div class="section-head" data-sec="status">Status <span class="dim">click to change</span></div>
     <div class="status-pills" id="drawer-pills"></div>
+
+    ${state.pickCollection && !isDraft ? `
+      <div class="section-head" data-sec="picks">${escapeHtml(state.pickCollection.name)} <span class="dim">click a slot to pick or unpick</span></div>
+      <div class="status-pills" id="drawer-pick-pills">${pickButtons(asset, 'pill', true)}</div>
+    ` : ''}
 
     <div class="section-head" data-sec="metadata">Metadata</div>
     <div class="meta-table">
@@ -3171,7 +3503,7 @@ async function fillDrawer(id) {
       //    standalone count usually).
       const GROUP_ORDER = ['core', 'quality', 'timing', 'output'];
       const GROUP_LABELS = { core: 'Generation', quality: 'Quality', timing: 'Timing', output: 'Output' };
-      const grouped = {};
+      const grouped = Object.create(null);
       if (schema) {
         schemaKeys.forEach(k => {
           const spec = schema.params[k];
@@ -3229,6 +3561,7 @@ async function fillDrawer(id) {
     }
 
     ${refsHtml}
+    ${links ? `<div class="section-head">Canvas links</div><div class="meta-table">${links}</div>` : ''}
 
     <div class="section-head" data-sec="notes">Notes <span class="dim">auto-save on blur</span></div>
     <textarea class="notes" id="notes" placeholder="Add a note…">${escapeHtml(asset.notes || '')}</textarea>
@@ -3342,7 +3675,7 @@ async function fillDrawer(id) {
     try {
       await patchAsset(asset.id, { notes: v });
       savedValue = v;
-      $('#notes-status').textContent = 'SAVED ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (state.selectedId === asset.id && $('#notes-status')) $('#notes-status').textContent = 'SAVED ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     } catch (e) {
       flashToast('Save failed: ' + e.message, 'error');
     }
@@ -3768,11 +4101,12 @@ async function fillDrawer(id) {
   const versionStrip = document.getElementById('drawer-version-strip');
   if (versionStrip) {
     const shotId = asset.shot_id;
-    if (shotId) {
-      const siblings = state.items.filter(a => a.shot_id === shotId && a.id !== asset.id);
+    if (shotId || related?.versions?.length > 1) {
+      const siblings = (related?.versions || state.items.filter(a => reviewStackKey(a) === reviewStackKey(asset)))
+        .filter(a => a.id !== asset.id);
       if (siblings.length > 0) {
         versionStrip.hidden = false;
-        versionStrip.innerHTML = '<div class="vs-label">Versions of ' + escapeHtml(shotId) + ' <button class="vs-compare-all" id="vs-compare-all">Compare all</button></div>'
+        versionStrip.innerHTML = '<div class="vs-label">Versions of ' + escapeHtml(shotId || 'this card') + ' <button class="vs-compare-all" id="vs-compare-all">Compare all</button></div>'
           + '<div class="vs-scroll">'
           + siblings.map(s => {
             const st = STATUSES.find(x => x.key === s.status) || STATUSES[0];
@@ -3799,7 +4133,7 @@ async function fillDrawer(id) {
           + '</div>';
         // Click sibling to switch drawer to that asset
         versionStrip.querySelectorAll('.vs-card').forEach(c => {
-          c.addEventListener('click', () => selectAsset(Number(c.dataset.id)));
+          c.addEventListener('click', e => handleCardClick(Number(c.dataset.id), e));
         });
         // Compare all button
         const cmpBtn = document.getElementById('vs-compare-all');
@@ -3968,7 +4302,7 @@ async function patchAsset(id, payload) {
             // Hero cascade: server demotes the prior hero of this shot. Re-fetch
             // + re-partition so the demoted card relocates out of Hero. Covers
             // ALL hero entry points (quick ★H, Compare ★Hero, agent PATCH).
-            renderKanban();
+            renderKanban(true);
           } else {
             // Rebuild the card in place so the inline Revise note appears (into
             // Revise) or disappears (out of Revise) correctly.
@@ -3993,8 +4327,8 @@ async function patchAsset(id, payload) {
       if (idx >= 0) {
         state.items[idx] = { ...state.items[idx], ...updated };
         const statusFilter = state.filters.status;
-        const shouldRemove = statusFilter && updated.status && updated.status !== statusFilter;
-        const old = $(`.card[data-id="${id}"]`);
+        const shouldRemove = statusFilter && updated.status && !filterList(statusFilter).includes(updated.status);
+        const old = $(`#grid-root .card[data-id="${id}"]`);
         if (shouldRemove) {
           if (old) old.remove();
           state.items.splice(idx, 1);
@@ -4006,11 +4340,15 @@ async function patchAsset(id, payload) {
         }
       }
     }
+    if (state.canvasDrawer) {
+      state.canvasDrawer.changed(updated);
+      if ('status' in payload || 'scene' in payload || 'shot_id' in payload) postCanvasFilters();
+    }
     if (id === state.selectedId) {
       // Count board items too — on the board an asset may not be in the grid's
       // current page (state.items) but is still live; fillDrawer fetches by id,
       // so re-fill rather than wrongly closing the drawer on a board edit.
-      const stillPresent = state.items.some(a => a.id === id) || state.boardItems.some(a => a.id === id);
+      const stillPresent = state.canvasDrawer || state.items.some(a => a.id === id) || state.boardItems.some(a => a.id === id);
       if (stillPresent) await fillDrawer(id);
       else closeDrawer();
     }
@@ -4036,43 +4374,30 @@ async function openInFinder(id) {
   }
 }
 
+function filterParams() {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(state.filters)) {
+    for (const v of filterList(value)) params.append(key, v === true ? '1' : v);
+  }
+  return params;
+}
 function syncUrlToFilters() {
-  const p = new URLSearchParams();
-  const f = state.filters;
-  if (f.status) p.set('status', f.status);
-  if (f.source_type) p.set('source_type', f.source_type);
-  if (f.model) p.set('model', f.model);
-  if (f.workflow) p.set('workflow', f.workflow);
-  if (f.scene) p.set('scene', f.scene);
-  if (f.shot_id) p.set('shot_id', f.shot_id);
-  if (f.media_type) p.set('media_type', f.media_type);
-  if (f.has_prompt) p.set('has_prompt', '1');
-  if (f.has_sidecar) p.set('has_sidecar', '1');
-  if (f.q) p.set('q', f.q);
+  const p = filterParams();
+  const current = new URLSearchParams(location.search);
+  for (const k of ['client','project']) if (current.has(k)) p.set(k,current.get(k));
+  const board = current.get('board');
+  if (board) p.set('board', board);
   if (state.sort && state.sort !== 'recent') p.set('sort', state.sort);
   const qs = p.toString();
-  const url = qs ? `${location.pathname}?${qs}` : location.pathname;
-  history.replaceState(null, '', url);
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  if (state.folder) savePref(projectKey('filters'), JSON.stringify(state.filters));
 }
 
-// -------- Loading -----------------------------------------------------
-
 function buildQuery() {
-  const f = state.filters;
-  const params = new URLSearchParams();
-  if (f.status) params.set('status', f.status);
-  if (f.source_type) params.set('source_type', f.source_type);
-  if (f.model) params.set('model', f.model);
-  if (f.workflow) params.set('workflow', f.workflow);
-  if (f.scene) params.set('scene', f.scene);
-  if (f.shot_id) params.set('shot_id', f.shot_id);
-  if (f.media_type) params.set('media_type', f.media_type);
-  if (f.aspect) params.set('aspect', f.aspect);
-  if (f.has_prompt) params.set('has_prompt', '1');
-  if (f.has_sidecar) params.set('has_sidecar', '1');
-  if (f.q) params.set('q', f.q);
-  if (f.seen_after) params.set('seen_after', f.seen_after);
+  const params = filterParams();
   if (state.latestOnly && !state.stackVersions) params.set('latest_per_shot', '1');
+  if (state.stackVersions) params.set('shot_mates', '1');
+  if (state.pickOnly && state.pickCollection) params.set('pick', '1');
   params.set('sort', state.sort);
   params.set('limit', state.limit);
   params.set('offset', state.offset);
@@ -4084,7 +4409,22 @@ function buildQuery() {
 // in-flight pollForChanges every 5s).
 let _refreshVersion = 0;
 
+let canvasFilterRequest = 0;
+async function postCanvasFilters() {
+  const frame = $('#canvas-frame');
+  const ticket = ++canvasFilterRequest;
+  if (!frame?.contentWindow || !document.body.classList.contains('view-canvas')) return;
+  const params = new URLSearchParams(buildQuery());
+  const active = Object.entries(state.filters).some(hasFilter) || params.has('pick');
+  try {
+    const ids = active ? (await api('/api/assets?' + params + '&ids_only=1')).ids : null;
+    if (ticket === canvasFilterRequest)
+      frame.contentWindow?.postMessage({type:'vc-gallery-filters', filters:state.filters, ids}, location.origin);
+  } catch (e) { flashToast('Canvas filters failed: '+e.message, 'error'); }
+}
+
 async function refresh(opts = {}) {
+  postCanvasFilters();
   // BACKGROUND POLL ON THE BOARD (a new clip was scanned / a fire completed):
   // reconcile the board IN PLACE and do nothing else. Skipping the grid re-fetch,
   // the multi-select clear, the filter-bar rebuild, and the drawer-close tail
@@ -4104,7 +4444,7 @@ async function refresh(opts = {}) {
   state.doneLoading = false;
   state.items = [];
   state.loading = false;  // force-clear any stale lock from a prior in-flight load
-  await loadMore(false, myVersion);
+  await Promise.all([loadMore(false, myVersion), refreshFacets()]);
   if (myVersion !== _refreshVersion) return;  // a newer refresh raced past us
   renderCanvasHead(); renderFilterBreadcrumb();
   renderStatusFilters();
@@ -4126,11 +4466,11 @@ async function refresh(opts = {}) {
   // (state.items), so checking only the grid would wrongly close the drawer (and
   // reset its playing video) for an asset that's still live. Mirrors patchAsset.
   if (state.selectedId
-      && !state.items.some(a => a.id === state.selectedId)
+      && !drawerItems().some(a => a.id === state.selectedId)
       && !state.boardItems.some(a => a.id === state.selectedId)) {
     closeDrawer();
   } else if (state.selectedId) {
-    const i = state.items.findIndex(a => a.id === state.selectedId);
+    const i = drawerItems().findIndex(a => a.id === state.selectedId);
     if (i >= 0) state.selectedIndex = i;   // keep a board-only selection's index valid
   }
 }
@@ -4141,6 +4481,7 @@ async function loadMore(append = true, version = null) {
   // so a slow background poll can't block the user. For auto-pagination
   // (scroll-bottom), keep the lock to avoid double-fetching the same page.
   if (version === null && state.loading) return;
+  version ??= _refreshVersion;
   state.loading = true;
   // Only the grid uses the "Loading more…" bar. It sits above the board / segments
   // views, so showing it on a poll while one of those is active shifts the whole
@@ -4152,23 +4493,30 @@ async function loadMore(append = true, version = null) {
     // Ignore stale response if a newer refresh has started
     if (version !== null && version !== _refreshVersion) return;
     state.total = r.total;
-    if (append) state.items = state.items.concat(r.items);
-    else state.items = r.items.slice();
+    // r.mates: the rest of each shot on this page, so a stack holds every version (see shot_mates on the server).
+    const seen = new Set(append ? state.items.map(i => i.id) : []);
+    const fresh = r.items.concat(r.mates || []).filter(i => !seen.has(i.id) && seen.add(i.id));
+    state.items = append ? state.items.concat(fresh) : fresh;
     state.offset += r.items.length;
-    if (state.items.length >= r.total || r.items.length < state.limit) state.doneLoading = true;
+    if (state.offset >= r.total || r.items.length < state.limit) state.doneLoading = true;
     renderGrid(append);
     renderCanvasHead(); renderFilterBreadcrumb();
   } catch (e) {
     flashToast('Load failed: ' + e.message, 'error');
   } finally {
+    if (version !== _refreshVersion) return;
     state.loading = false;
     if (gridActive) $('#grid-more').style.display = state.doneLoading ? 'none' : 'block';
   }
 }
 
+let facetRequest = 0;
 async function refreshFacets() {
+  const ticket = ++facetRequest;
   try {
-    state.facets = await api('/api/facets');
+    const next = await api('/api/facets?' + buildQuery());
+    if (ticket !== facetRequest) return;
+    state.facets = next;
     renderStatusFilters();
     renderSourceFilters();
     renderRefinements();
@@ -4178,18 +4526,20 @@ async function refreshFacets() {
 // Scene-tab custom ordering — persisted to localStorage.
 // Director can drag scene headers to reorder; saved order survives reloads.
 // Key includes client+project so multi-episode setups don't collide.
-const SCENE_ORDER_KEY = (() => {
-  try {
-    const url = new URL(window.location.href);
-    const c = url.searchParams.get('client') || 'default';
-    const p = url.searchParams.get('project') || 'default';
-    return `vc-gallery.scene-order.${c}.${p}`;
-  } catch { return 'vc-gallery.scene-order.default'; }
-})();
-
+function readProjectPref(name) {
+  const key = projectKey(name);
+  const saved = localStorage.getItem(key);
+  if (saved !== null) return saved;
+  // Old URLs with explicit client and project identify the owner unambiguously.
+  const p = new URLSearchParams(location.search);
+  if (!p.get('client') || !p.get('project')) return null;
+  const old = localStorage.getItem('vc-gallery.'+name+'.'+p.get('client')+'.'+p.get('project'));
+  if (old !== null) localStorage.setItem(key, old);
+  return old;
+}
 function loadSceneOrder() {
   try {
-    const raw = localStorage.getItem(SCENE_ORDER_KEY);
+    const raw = readProjectPref('scene-order');
     if (!raw) return null;
     const arr = JSON.parse(raw);
     if (Array.isArray(arr) && arr.every(s => typeof s === 'string')) return arr;
@@ -4198,13 +4548,13 @@ function loadSceneOrder() {
 }
 
 function saveSceneOrder(orderArr) {
-  try { localStorage.setItem(SCENE_ORDER_KEY, JSON.stringify(orderArr)); } catch {}
+  try { localStorage.setItem(projectKey('scene-order'), JSON.stringify(orderArr)); } catch {}
 }
 
 function applySceneOrder(scenes) {
-  const saved = loadSceneOrder();
-  if (!saved) return scenes;
-  const byKey = Object.fromEntries(scenes.map(s => [s.scene, s]));
+  const saved = loadSceneOrder() ?? state.boardOrder;
+  if (!saved?.length) return scenes;
+  const byKey = Object.assign(Object.create(null), Object.fromEntries(scenes.map(s => [s.scene, s])));
   const ordered = [];
   for (const k of saved) {
     if (byKey[k]) { ordered.push(byKey[k]); delete byKey[k]; }
@@ -4216,29 +4566,32 @@ function applySceneOrder(scenes) {
   return ordered;
 }
 
+let sceneRequest = 0;
 async function loadScenesView() {
+  const ticket = ++sceneRequest;
   const root = $('#scenes-root');
   root.innerHTML = '<div class="scene-empty">Loading segments…</div>';
   let data;
   try {
-    const mt = state.filters.media_type;
-    data = await api('/api/scenes' + (mt ? `?media_type=${encodeURIComponent(mt)}` : ''));
+    data = await api('/api/scenes?' + buildQuery());
   } catch (e) {
-    root.innerHTML = `<div class="scene-empty">Failed to load segments: ${e.message}</div>`;
+    if (ticket === sceneRequest) root.textContent = 'Failed to load segments: ' + e.message;
     return;
   }
-  if (!data.scenes || data.scenes.length === 0) {
-    const mt = state.filters.media_type;
-    root.innerHTML = `<div class="scene-empty">No ${mt ? mt + ' ' : ''}segments found. ${mt ? 'Try clearing the media filter.' : 'Assign segments to assets to see the overview.'}</div>`;
+  if (ticket !== sceneRequest) return;
+  if (!data.scenes?.length) {
+    root.innerHTML = '<div class="scene-empty">No files match these filters.</div>';
     return;
   }
+  state.boardOrder = data.board_order;
   data.scenes = applySceneOrder(data.scenes);
   const html = data.scenes.map(s => {
+    const byId = new Map([...s.hero,...s.accepted,...s.alternate,...s.review,...s.other].map(a=>[a.id,a]));
     const renderBand = (label, cls, assets) => {
       if (!assets.length) return '';
       const cards = assets.map(a => {
         const ring = a.status === 'hero' ? 'hero-ring' : '';
-        const shotLabel = a.shot_id || a.filename.slice(0, 14);
+        const shotLabel = a.shot_id || a.filename;
         const isVid = a.media_type === 'video';
         const vidMark = isVid
           ? '<span class="sc-video-mark" title="Video"><svg width="8" height="8" viewBox="0 0 10 10"><path d="M3 1.5 L8 5 L3 8.5 Z" fill="currentColor"/></svg></span>'
@@ -4246,9 +4599,10 @@ async function loadScenesView() {
         const durMark = isVid && a.duration_sec
           ? `<span class="sc-duration">${fmtDuration(a.duration_sec)}</span>`
           : '';
-        return `<div class="scene-card" data-id="${a.id}" title="${escapeHtml(a.filename)}">
+        return `<div class="scene-card" data-id="${a.id}" title="${escapeHtml(a.filename)} · ${escapeHtml(a.status)}">
           <img src="${escapeHtml(a.thumb_url || '')}" alt="" class="${ring}" loading="lazy" onerror="this.style.background='var(--surface-soft)'">
           ${vidMark}${durMark}
+          ${a.status!=='review' ? `<span class="sc-verdict">${escapeHtml(a.status)}</span>` : ''}
           <div class="sc-label">${escapeHtml(shotLabel)}</div>
         </div>`;
       }).join('');
@@ -4260,7 +4614,8 @@ async function loadScenesView() {
     return `<div class="scene-group" draggable="true" data-scene-id="${escapeHtml(s.scene)}">
       <div class="scene-header" data-scene="${escapeHtml(s.scene)}">
         <span class="scene-drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
-        <h3>${escapeHtml(s.scene)}</h3>
+        <h3>${escapeHtml(s.scene || 'Unassigned')}</h3>
+        ${s.scene ? '<button class="scene-focus">View on Canvas ↗</button>' : ''}
         <div class="scene-counts">
           ${s.counts.hero ? `<span class="sc-hero">★ ${s.counts.hero} hero</span>` : ''}
           ${s.counts.accepted ? `<span class="sc-accepted">✓ ${s.counts.accepted} accepted</span>` : ''}
@@ -4268,32 +4623,38 @@ async function loadScenesView() {
           ${s.counts.review ? `<span class="sc-review">● ${s.counts.review} review</span>` : ''}
           <span>${s.counts.total} total</span>
         </div>
-        ${s.counts.hero || s.counts.accepted ? `<button class="scene-export-btn" data-scene="${escapeHtml(s.scene)}" title="Copy this segment's hero images into _exports/, renamed to shot IDs — editor handoff in one click">⇣ Export heroes</button>` : ''}
+        ${s.scene && (s.counts.hero || s.counts.accepted) ? `<button class="scene-export-btn" data-scene="${escapeHtml(s.scene)}" title="Copy this segment's hero images into _exports/, renamed to shot IDs — editor handoff in one click">⇣ Export heroes</button>` : ''}
       </div>
-      ${renderBand('Hero', 'hero', s.hero)}
-      ${renderBand('Accepted', 'accepted', s.accepted)}
-      ${renderBand('Alternates', 'alt', s.alternate)}
-      ${renderBand('In review', 'review-band', s.review)}
+      ${s.bands.map(b => renderBand(escapeHtml(b.stage) + ' / ' + escapeHtml(b.craft), 'stage-band', b.ids.map(id=>byId.get(id)))).join('')}
     </div>`;
   }).join('');
   const footer = data.unassigned_count
     ? `<div class="scene-unassigned">${data.unassigned_count} asset${data.unassigned_count !== 1 ? 's' : ''} with no scene assigned</div>`
     : '';
-  const customOrderBadge = loadSceneOrder()
+  const customOrderBadge = (loadSceneOrder() ?? state.boardOrder)?.length
     ? `<button class="scene-reset-order" id="scene-reset-order" title="Reset to default API order (alphabetical)">↻ reset order</button>`
     : '';
   const toolbar = `<div class="scenes-toolbar">
-    <span class="scenes-toolbar-hint">Drag a scene header to reorder · order is saved automatically</span>
+    ${data.scenes.map((s,i)=>`<button class="scene-jump" data-index="${i}">${escapeHtml(s.scene || 'Unassigned')} · ${s.counts.total}</button>`).join('')}
+    <span class="scenes-toolbar-hint">Drag to reorder segments · double-click a heading for Grid</span>
     ${customOrderBadge}
   </div>`;
   root.innerHTML = toolbar + html + footer;
+  root.querySelectorAll('.scene-jump').forEach(btn => btn.onclick = () =>
+    root.querySelectorAll('.scene-group')[Number(btn.dataset.index)].scrollIntoView({block:'start'}));
+  root.querySelectorAll('.scene-focus').forEach(btn => btn.onclick = () => {
+    state.filters.scene = btn.closest('.scene-header').dataset.scene;
+    $('.view-toggle button[data-view="canvas"]').click();
+    refresh();
+  });
   // Click a card → open in drawer (same as grid)
   root.querySelectorAll('.scene-card').forEach(c => {
-    c.addEventListener('click', () => selectAsset(Number(c.dataset.id)));
+    c.addEventListener('click', e => handleCardClick(Number(c.dataset.id), e));
   });
   // Click a scene header → filter grid to that scene
   root.querySelectorAll('.scene-header').forEach(h => {
     h.addEventListener('dblclick', () => {
+      if (!h.dataset.scene) return;
       state.filters.scene = h.dataset.scene;
       // Switch back to grid view with scene filter applied
       $$('.view-toggle button').forEach(x => x.classList.remove('active'));
@@ -4338,7 +4699,12 @@ async function loadScenesView() {
       root.querySelectorAll('.scene-group').forEach(x => x.classList.remove('drop-above', 'drop-below'));
       // Persist current DOM order
       const order = [...root.querySelectorAll('.scene-group')].map(x => x.dataset.sceneId).filter(Boolean);
-      saveSceneOrder(order);
+      // Replace only visible slots when dragging a filtered subset.
+      const prior = loadSceneOrder() ?? state.boardOrder ?? [];
+      const universe = [...new Set([...prior, ...(data.all_segments || []), ...order])];
+      const moved = new Set(order);
+      let i=0;
+      saveSceneOrder(universe.map(name=>moved.has(name) ? order[i++] : name));
       // Refresh the reset button visibility without re-fetching
       const tb = root.querySelector('.scenes-toolbar');
       if (tb && !tb.querySelector('#scene-reset-order')) {
@@ -4348,7 +4714,7 @@ async function loadScenesView() {
         btn.title = 'Reset to default API order (alphabetical)';
         btn.textContent = '↻ reset order';
         btn.addEventListener('click', () => {
-          try { localStorage.removeItem(SCENE_ORDER_KEY); } catch {}
+          try { saveSceneOrder([]); } catch {}
           loadScenesView();
         });
         tb.appendChild(btn);
@@ -4380,7 +4746,7 @@ async function loadScenesView() {
   const resetBtn = root.querySelector('#scene-reset-order');
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
-      try { localStorage.removeItem(SCENE_ORDER_KEY); } catch {}
+      try { saveSceneOrder([]); } catch {}
       loadScenesView();
     });
   }
@@ -4393,52 +4759,109 @@ async function loadScenesView() {
 //  Build is HTML-only: PATCH /api/assets/{id} is the single write path.
 // ════════════════════════════════════════════════════════════════════════
 
-// Build the board fetch query: blank the status param (the board owns column
-// partitioning — every column must populate regardless of the sidebar status
-// filter), pass through every OTHER active filter, cap at the server's 2000.
-function boardQuery() {
-  // buildQuery() serializes state.filters incl. status; strip status + force
-  // a board-scoped limit/offset. Keep all other filters (scene/model/q/…).
-  const params = new URLSearchParams(buildQuery());
-  params.delete('status');
-  params.set('limit', '2000');
-  params.set('offset', '0');
-  return params.toString();
+// Each lane has its own window. Query the filtered total even for an empty
+// page. Never ask for grid shot_mates here (a shot can have thousands).
+const BOARD_PAGE_SIZE = 48;
+let boardEpoch = 0;
+let boardPages = {};
+const boardValues = v => Array.isArray(v) ? v : v ? [v] : [];
+
+function activeBoardColumns() {
+  const statuses = boardValues(state.filters.status);
+  const all = BOARD_COLUMNS.concat(BOARD_MORE_COLUMNS);
+  if (statuses.length) return all.filter(s => statuses.includes(s));
+  return state.boardMoreOpen ? all : BOARD_COLUMNS.slice();
 }
 
 function boardColumnEl(key) {
-  return $(`#board-root .board-column[data-status="${key}"]`);
+  return $('#board-root .board-column[data-status="' + key + '"]');
 }
 
-// Active board columns = primary subset, plus More (alternate/legacy) when open.
-function activeBoardColumns() {
-  return state.boardMoreOpen ? BOARD_COLUMNS.concat(BOARD_MORE_COLUMNS) : BOARD_COLUMNS.slice();
+function boardQuery(key, offset, limit = BOARD_PAGE_SIZE) {
+  const params = new URLSearchParams(buildQuery());
+  params.set('status', key);
+  params.delete('shot_mates');
+  params.set('limit', limit);
+  params.set('offset', offset);
+  return '/api/assets?' + params;
 }
 
-// Live per-column count = number of card nodes currently in that lane's list.
-// Instant + local; reconciled against state.facets.status after a PATCH.
-// CAVEAT: while the >2000 truncation banner is showing, this badge reflects the
-// VISIBLE card count, not the DB total for that status (the board only holds the
-// first 2000 rows). BTW folders are well under 2000, so this doesn't bite today.
+function lastPageOffset(total) {
+  return Math.max(0, Math.ceil(total / BOARD_PAGE_SIZE) - 1) * BOARD_PAGE_SIZE;
+}
+
+async function fetchBoardPage(key, offset) {
+  let data = await api(boardQuery(key, offset));
+  // A batch reclassification can empty the current page. Clamp to the new end.
+  if (offset > lastPageOffset(data.total)) {
+    offset = lastPageOffset(data.total);
+    data = await api(boardQuery(key, offset));
+  }
+  return {offset, total: data.total, loaded: data.items.length, items: data.items};
+}
+
+async function fetchBoardItems(reset = false) {
+  const cols = activeBoardColumns();
+  const pages = await Promise.all(cols.map(key =>
+    fetchBoardPage(key, reset ? 0 : boardPages[key]?.offset || 0)));
+  return {items: pages.flatMap(p => p.items),
+          pages: Object.fromEntries(cols.map((key, i) => [key, pages[i]]))};
+}
+
+async function turnBoardPage(key, action) {
+  const page = boardPages[key], col = boardColumnEl(key);
+  if (!page || !col || col.hasAttribute('aria-busy')) return;
+  const offsets = {first: 0, prev: page.offset - BOARD_PAGE_SIZE,
+                   next: page.offset + BOARD_PAGE_SIZE, last: lastPageOffset(page.total)};
+  const epoch = boardEpoch, version = _refreshVersion;
+  col.setAttribute('aria-busy', 'true');
+  try {
+    const result = await fetchBoardPage(key, offsets[action]);
+    if (epoch !== boardEpoch || version !== _refreshVersion || !col.isConnected) return;
+    if (state.multiSelection?.size) clearMultiSelection();
+    boardPages[key] = result;
+    state.boardItems = state.boardItems.filter(a => a.status !== key).concat(result.items);
+    const list = col.querySelector('.board-col-list');
+    const restoreFocus = list.querySelector('.board-focus');
+    renderBoardColumnList(list, result.items);
+    list.scrollTop = 0;
+    if (restoreFocus) setBoardFocus(Number(list.querySelector('.card')?.dataset.id) || null, false);
+    recomputeBoardCounts();
+  } catch (e) {
+    flashToast('Could not load page: ' + e.message, 'error');
+  } finally {
+    col.removeAttribute('aria-busy');
+  }
+}
+
+// Filtered total comes from each lane's own query. DOM size supplies only
+// the optimistic delta since that snapshot (including a failed move rollback).
 function recomputeBoardCounts() {
   activeBoardColumns().forEach(key => {
-    const col = boardColumnEl(key);
-    if (!col) return;
-    const list = col.querySelector('.board-col-list');
-    const n = list ? list.querySelectorAll('.card').length : 0;
+    const col = boardColumnEl(key), page = boardPages[key];
+    if (!col || !page) return;
+    const visible = col.querySelectorAll('.board-col-list .card').length;
+    const n = Math.max(0, page.total + visible - page.loaded);
     const badge = col.querySelector('.board-col-count');
-    if (badge) {
-      badge.textContent = n;
-      // tint when a column is unusually full (informational only — never blocks)
-      badge.classList.toggle('attention', (key === 'review' || key === 'revise') && n >= 12);
-    }
+    badge.textContent = n;
+    badge.classList.toggle('attention', (key === 'review' || key === 'revise') && n >= 12);
+    const pager = col.querySelector('.board-pager');
+    pager.hidden = n <= BOARD_PAGE_SIZE && !page.offset;
+    pager.querySelector('span').textContent = !visible ? 'Updating…' : `${page.offset + 1}–${Math.min(n, page.offset + visible)} of ${n}`;
+    pager.querySelectorAll('[data-page]').forEach(btn => {
+      btn.disabled = ['first', 'prev'].includes(btn.dataset.page)
+        ? !page.offset : page.offset >= lastPageOffset(n);
+    });
   });
 }
 
 // Move a single card DOM node into the column matching `newStatus`, preserving
 // shot-cluster adjacency. Returns true if the card landed on a visible column,
 // false if newStatus has no board column (card removed from board — still in DB).
-function moveCardToColumn(card, newStatus) {
+function moveCardToColumn(card, newStatus, confirmed = true) {
+  // A quick action arrives here AFTER its PATCH. Optimistic drags wait for
+  // confirmation in boardMoveCard instead. Refetch to fill shifted windows.
+  if (confirmed && newStatus !== 'hero') queueMicrotask(reconcileKanban);
   const cols = activeBoardColumns();
   const targetCol = cols.includes(newStatus) ? boardColumnEl(newStatus) : null;
   if (!targetCol) {
@@ -4457,7 +4880,7 @@ function moveCardToColumn(card, newStatus) {
   const sid = card.dataset.shotId || '';
   let placed = false;
   if (sid) {
-    const sibling = list.querySelector(`.card[data-shot-id="${CSS.escape(sid)}"]`);
+    const sibling = list.querySelector(`.card[data-review-stack="${CSS.escape(card.dataset.reviewStack)}"]`);
     if (sibling) { sibling.after(card); placed = true; }
   }
   if (!placed) list.appendChild(card);
@@ -4480,6 +4903,7 @@ function boardCardEl(asset, idx) {
     if (sb) sb.remove();
   }
   card.dataset.shotId = asset.shot_id || '';
+  card.dataset.reviewStack = reviewStackKey(asset);
   if (asset.id === state.boardFocusId) card.classList.add('board-focus');
   // Revise column: inline one-line comment, reusing the drawer notes→PATCH pattern.
   if (asset.status === 'revise') {
@@ -4558,7 +4982,7 @@ function renderBoardColumnList(listEl, items) {
       cluster.className = 'board-shot-cluster';
       const chip = document.createElement('div');
       chip.className = 'board-shot-chip';
-      chip.innerHTML = `<span>${escapeHtml(sid)} · ${members.length}v</span><button class="bsc-play" title="Play all versions side by side">▶ Play all</button>`;
+      chip.innerHTML = `<span>${escapeHtml(members[0].shot_id)} · ${members.length} files</span><button class="bsc-play" title="Play all versions side by side">▶ Play all</button>`;
       chip.querySelector('.bsc-play').addEventListener('click', (e) => {
         e.stopPropagation();
         openCompare(members.map(m => m.id).slice(0, 6));
@@ -4574,7 +4998,8 @@ function renderBoardColumnList(listEl, items) {
 }
 
 // THE board renderer. Board-scoped fetch → partition by status → columns.
-async function renderKanban() {
+async function renderKanban(keepPage = false) {
+  const epoch = ++boardEpoch;
   const root = $('#board-root');
   if (!root) return;
   // Capture per-column scrollTop so a re-render (e.g. after a hero cascade)
@@ -4588,14 +5013,14 @@ async function renderKanban() {
   root.innerHTML = '<div class="board-col-empty" style="padding:40px">Loading board…</div>';
   let data;
   try {
-    data = await api(`/api/assets?${boardQuery()}`);
+    data = await fetchBoardItems(!keepPage);
   } catch (e) {
-    root.innerHTML = `<div class="board-col-empty" style="padding:40px;color:#c0392b">Failed to load board: ${escapeHtml(e.message)}</div>`;
+    if (epoch === boardEpoch) root.innerHTML = `<div class="board-col-empty" style="padding:40px;color:#c0392b">Failed to load board: ${escapeHtml(e.message)}</div>`;
     return;
   }
-  state.boardItems = data.items || [];
-  const total = data.total || state.boardItems.length;
-  const capHit = state.boardItems.length >= 2000 && total > state.boardItems.length;
+  if (epoch !== boardEpoch) return;
+  state.boardItems = data.items;
+  boardPages = data.pages;
 
   // Partition by status.
   const byStatus = {};
@@ -4603,11 +5028,12 @@ async function renderKanban() {
     (byStatus[a.status] = byStatus[a.status] || []).push(a);
   });
 
-  // Header: hotkey legend + optional truncation banner + More toggle.
   const cols = activeBoardColumns();
-  const banner = capHit
-    ? `<div class="board-banner">Showing first 2000 of ${total} assets — narrow with a filter to see the rest.</div>`
-    : '';
+  const filteringStatus = boardValues(state.filters.status).length > 0;
+  if (!cols.length) {
+    root.innerHTML = '<div class="board-banner">Drafts and firing jobs appear in Grid. Clear the status filter to see review columns.</div>';
+    return;
+  }
   const moreLabel = state.boardMoreOpen ? '− Hide Alternate / Legacy' : '+ Show Alternate / Legacy';
   // Segment (scene) quick-filter — drives the shared state.filters.scene so it
   // stays consistent with the sidebar. Option list = facet scenes ∪ scenes in
@@ -4615,21 +5041,22 @@ async function renderKanban() {
   const sceneCounts = state.facets.scene || {};
   const sceneSet = new Set(Object.keys(sceneCounts));
   state.boardItems.forEach(a => { if (a.scene) sceneSet.add(a.scene); });
-  if (state.filters.scene) sceneSet.add(state.filters.scene);
-  const sceneOpts = ['<option value="">All segments</option>'].concat(
-    [...sceneSet].sort().map(s => `<option value="${escapeHtml(s)}"${s === state.filters.scene ? ' selected' : ''}>${escapeHtml(s)}${sceneCounts[s] ? ` (${sceneCounts[s]})` : ''}</option>`)
+  const scenes = boardValues(state.filters.scene);
+  scenes.forEach(s => sceneSet.add(s));
+  const sceneOpts = ['<option value="">All segments</option>',
+    scenes.length > 1 ? `<option disabled selected>${scenes.length} segments</option>` : ''].concat(
+    [...sceneSet].sort().map(s => `<option value="${escapeHtml(s)}"${scenes.length === 1 && s === scenes[0] ? ' selected' : ''}>${escapeHtml(s)}${sceneCounts[s] ? ` (${sceneCounts[s]})` : ''}</option>`)
   ).join('');
   const segmentFilter = `<label class="board-segment">Segment <select id="board-segment">${sceneOpts}</select></label>`;
   const legend = `<div class="board-hotkey-legend">
     ${segmentFilter}
     <span>·</span> Focus a card, then <kbd>a</kbd> accept · <kbd>h</kbd> hero · <kbd>v</kbd> revise · <kbd>r</kbd> reject · <kbd>← → ↑ ↓</kbd> move focus · drag between columns.
-    <button class="board-col-action" id="board-more-toggle" style="margin-left:10px">${moreLabel}</button>
+    <button class="board-col-action" id="board-more-toggle" ${filteringStatus ? 'hidden' : ''} style="margin-left:10px">${moreLabel}</button>
   </div>`;
 
   const lanes = cols.map(key => {
     const meta = STATUSES.find(s => s.key === key) || { label: key, swatch: 'var(--surface-soft)' };
-    const items = byStatus[key] || [];
-    const facetCount = (state.facets.status && state.facets.status[key]) ?? items.length;
+    const facetCount = boardPages[key].total;
     const reviseAction = key === 'revise'
       ? `<button class="board-col-action" data-copy-revise title="Copy shot — note lines for handoff">⧉ Copy queue</button>`
       : '';
@@ -4640,24 +5067,33 @@ async function renderKanban() {
         ${reviseAction}
         <span class="board-col-count">${facetCount}</span>
       </div>
+      <div class="board-pager" hidden>
+        <button class="board-col-action" data-page="first" aria-label="First page">«</button>
+        <button class="board-col-action" data-page="prev" aria-label="Previous page">‹</button>
+        <span aria-live="polite"></span>
+        <button class="board-col-action" data-page="next" aria-label="Next page">›</button>
+        <button class="board-col-action" data-page="last" aria-label="Last page">»</button>
+      </div>
       <div class="board-col-list"></div>
     </div>`;
   }).join('');
 
-  root.innerHTML = banner + legend + `<div class="board-lanes">${lanes}</div>`;
+  root.innerHTML = legend + `<div class="board-lanes">${lanes}</div>`;
 
   // Fill each lane.
   cols.forEach(key => {
     const col = boardColumnEl(key);
     const list = col.querySelector('.board-col-list');
     renderBoardColumnList(list, byStatus[key] || []);
+    col.querySelectorAll('[data-page]').forEach(btn =>
+      btn.addEventListener('click', () => turnBoardPage(key, btn.dataset.page)));
   });
 
-  // Reconcile live counts (card-node count) against facets after fill.
+  // Display filtered totals before the first interaction.
   recomputeBoardCounts();
 
   // Restore scroll positions.
-  Object.keys(savedScroll).forEach(key => {
+  if (keepPage) Object.keys(savedScroll).forEach(key => {
     const col = boardColumnEl(key);
     const list = col && col.querySelector('.board-col-list');
     if (list) list.scrollTop = savedScroll[key];
@@ -4708,7 +5144,7 @@ async function boardMoveCard(id, newStatus) {
   const prevNextSibling = card.nextSibling;
 
   // Optimistic: move the node now, recompute counts now.
-  const landed = moveCardToColumn(card, newStatus);
+  const landed = moveCardToColumn(card, newStatus, false);
   recomputeBoardCounts();
 
   try {
@@ -4716,16 +5152,17 @@ async function boardMoveCard(id, newStatus) {
     // Hero cascade: the server may have demoted a DIFFERENT card (prior hero →
     // accepted). Re-partition the whole board so the demoted card relocates.
     if (newStatus === 'hero') {
-      await renderKanban();
+      await renderKanban(true);
     } else if (landed) {
       // If the card grew a revise note (or lost one), refresh its inline UI by
       // re-rendering just this card in place.
       refreshBoardCard(id, updated);
     }
+    if (newStatus !== 'hero') await reconcileKanban();
   } catch (err) {
     // Revert to exact prior position.
     if (prevParent) {
-      if (prevNextSibling) prevParent.insertBefore(card, prevNextSibling);
+      if (prevNextSibling?.parentNode === prevParent) prevParent.insertBefore(card, prevNextSibling);
       else prevParent.appendChild(card);
       card.dataset.status = prevStatus;
     }
@@ -4782,14 +5219,18 @@ async function reconcileKanban() {
   // Snapshot the refresh version so a user-driven refresh (filter / view change)
   // that races in during our fetch wins: we bail instead of repainting the board
   // with now-stale background data. Mirrors loadMore's stale-response guard.
-  const myVersion = _refreshVersion;
+  const myVersion = _refreshVersion, epoch = boardEpoch;
+  if (root.querySelector('[aria-busy]')) return;
+  const previousPages = {...boardPages};
   let data;
   try {
-    data = await api(`/api/assets?${boardQuery()}`);
+    data = await fetchBoardItems();
   } catch (e) {
     return;  // background path — keep the current board on a transient error
   }
-  if (myVersion !== _refreshVersion) return;  // a newer user refresh started mid-fetch — let it win
+  if (myVersion !== _refreshVersion || epoch !== boardEpoch ||
+      Object.keys(previousPages).some(k => previousPages[k] !== boardPages[k])) return;
+  boardPages = data.pages;
   const items = data.items || [];
   state.boardItems = items;
 
@@ -4801,6 +5242,11 @@ async function reconcileKanban() {
   const activeEl = document.activeElement;
   const lockedCard = activeEl && activeEl.closest ? activeEl.closest('#board-root .card') : null;
   const lockedId = lockedCard ? Number(lockedCard.dataset.id) : null;
+  if (lockedCard && byId.get(lockedId)?.status !== lockedCard.dataset.status) {
+    activeEl.addEventListener('blur', () => {
+      if (epoch === boardEpoch) reconcileKanban();
+    }, {once: true});
+  }
 
   // 1) Remove cards that dropped out of the result set.
   $$('#board-root .card').forEach(card => {
@@ -4816,13 +5262,13 @@ async function reconcileKanban() {
     if (!card) {
       if (onBoardCol) {                       // new clip — place it, don't rebuild siblings
         card = boardCardEl(a, 0);
-        moveCardToColumn(card, a.status);
+        moveCardToColumn(card, a.status, false);
       }
       return;
     }
     if (card.dataset.status !== a.status) {
       if (onBoardCol) {
-        moveCardToColumn(card, a.status);     // node move preserves a playing <video>
+        moveCardToColumn(card, a.status, false);     // node move preserves a playing <video>
         syncReviseNote(card, a);              // toggle the inline note on enter/leave revise
       } else {
         card.remove();                        // moved to an off-board status (draft/firing/…)
@@ -4840,6 +5286,9 @@ async function reconcileKanban() {
     if (!list) return;
     const hasCards = list.querySelector('.card');
     const empty = list.querySelector('.board-col-empty');
+    // An active note can stay mounted after falling outside the current
+    // page. Snapshot the rendered baseline so the badge still uses d.total.
+    boardPages[key].loaded = list.querySelectorAll('.card').length;
     if (!hasCards && !empty) list.innerHTML = '<div class="board-col-empty">— empty —</div>';
     if (hasCards && empty) empty.remove();
   });
@@ -4861,7 +5310,7 @@ function wireBoardChrome(root) {
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       state.boardMoreOpen = !state.boardMoreOpen;
-      renderKanban();
+      renderKanban(true);
     });
   }
   // Segment quick-filter → drives the shared scene filter + keeps the sidebar in sync.
@@ -4871,7 +5320,7 @@ function wireBoardChrome(root) {
       state.filters.scene = segSel.value;
       const sidebarSel = $('#refine-scene');
       if (sidebarSel) sidebarSel.value = segSel.value;
-      renderKanban();
+      refresh();
     });
   }
 }
@@ -4880,7 +5329,22 @@ function wireBoardChrome(root) {
 // Mirrors GET /api/assets?status=revise so the manual copy and the agent fetch
 // read the identical notes field.
 async function copyReviseQueue() {
-  const reviseItems = state.boardItems.filter(a => a.status === 'revise');
+  // A handoff must include notes from *all* pages, even when viewing page two.
+  const reviseItems = [];
+  const epoch = boardEpoch, version = _refreshVersion;
+  try {
+    for (let offset = 0; ; ) {
+      const d = await api(boardQuery('revise', offset, 500));
+      if (epoch !== boardEpoch || version !== _refreshVersion) return;
+      reviseItems.push(...d.items);
+      offset += d.items.length;
+      if (offset >= d.total) break;
+      if (!d.items.length) throw Error('The queue changed. Please try again.');
+    }
+  } catch (e) {
+    flashToast('Could not load revise notes: ' + e.message, 'error');
+    return;
+  }
   // Prefer live note values typed into inline inputs (not yet re-fetched).
   const lines = [];
   reviseItems.forEach(a => {
@@ -5060,19 +5524,34 @@ function wireBoardMarquee(root) {
 
 // -------- Shots View (group by shot_id) -----------------------------------
 
+let shotsRequest = 0;
 async function loadShotsView() {
+  const ticket = ++shotsRequest;
   const root = $('#shots-root');
   root.innerHTML = '<div class="scene-empty">Loading shots…</div>';
   let data;
   try {
-    // Use group_by=shot on the existing assets endpoint with a large limit
-    const q = buildQuery().replace(/limit=\d+/, 'limit=1000').replace(/offset=\d+/, 'offset=0');
-    data = await api(`/api/assets?${q}&group_by=shot`);
+    const params = new URLSearchParams(buildQuery());
+    params.delete('shot_mates');
+    params.set('limit','1000');
+    const items = [];
+    do {
+      params.set('offset', String(items.length));
+      const page = await api('/api/assets?' + params);
+      if (ticket !== shotsRequest) return;
+      items.push(...page.items);
+      if (!page.items.length || items.length >= page.total) break;
+    } while (true);
+    const {grouped, ungrouped, stackedItems} = groupByShot(items);
+    data = {ungrouped, shot_groups: stackedItems.filter(a=>a.shot_id).map(cover => ({
+      cover, shot_id:cover.shot_id, scene:cover.scene, members:grouped[reviewStackKey(cover)],
+      count:grouped[reviewStackKey(cover)].length
+    }))};
   } catch (e) {
     root.innerHTML = `<div class="scene-empty">Failed to load shots: ${e.message}</div>`;
     return;
   }
-  if (!data.shot_groups || data.shot_groups.length === 0) {
+  if (!data.shot_groups.length && !data.ungrouped.length) {
     root.innerHTML = '<div class="scene-empty">No shot groups found. Assign shot_ids to assets to see grouping.</div>';
     return;
   }
@@ -5096,7 +5575,7 @@ async function loadShotsView() {
     return `<div class="shot-group">
       <div class="shot-header" data-shot="${escapeHtml(g.shot_id || '')}">
         <h3>${escapeHtml(g.shot_id || 'No shot ID')}</h3>
-        <span class="shot-scene">${escapeHtml(g.scene || '')}</span>
+        <span class="shot-scene">${[g.scene,cover.stage,cover.craft].filter(Boolean).map(escapeHtml).join(' / ')}</span>
         <span class="shot-ver-count">${g.count} version${g.count !== 1 ? 's' : ''}</span>
         <span class="shot-cover-status" style="background:${statusObj.swatch}; color:${statusObj.dark ? '#fff' : '#222'}">${statusObj.label}</span>
       </div>
@@ -5120,7 +5599,7 @@ async function loadShotsView() {
 
   // Click version card → open in drawer
   root.querySelectorAll('.shot-version').forEach(c => {
-    c.addEventListener('click', () => selectAsset(Number(c.dataset.id)));
+    c.addEventListener('click', e => handleCardClick(Number(c.dataset.id), e));
   });
   // Double-click shot header → filter grid to that shot
   root.querySelectorAll('.shot-header').forEach(h => {
@@ -5170,7 +5649,9 @@ async function openCompare(ids) {
   strip.innerHTML = data.items.map(a => {
     const statusObj = STATUSES.find(s => s.key === a.status) || STATUSES[0];
     const isVideo = a.media_type === 'video';
-    const mediaEl = isVideo
+    const mediaEl = a.media_type === 'audio'
+      ? `<img src="${escapeHtml(a.thumb_url || '')}" alt="" style="max-width:100%;object-fit:contain"><audio src="${escapeHtml(a.media_url || '')}" controls preload="metadata"></audio>`
+      : isVideo
       ? `<video src="${escapeHtml(a.media_url || '')}" controls loop muted playsinline preload="metadata" style="max-width:100%;max-height:100%;object-fit:contain"></video>`
         + `<button class="cc-audio-toggle" data-muted="true" title="Click to unmute (solo)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg></button>`
       : `<img src="${escapeHtml(a.thumb_url || '')}" alt="" style="max-width:100%;max-height:100%;object-fit:contain">`;
@@ -5236,10 +5717,12 @@ function closeCompare() {
 
 async function refreshFolder() {
   const info = await api('/api/folder');
+  $('#studio-link').hidden = !info.studio;
   state.folder = info.current;
   state.totalAssets = info.asset_count;
   state.lastChangeAt = info.last_change_at || 0;
   $('#ep-label').textContent = epLabel(info.current);
+  $('#ep-pill').title = info.current || 'Switch working folder';
   $('#ep-meta').textContent = info.current ? '' : '(no folder)';
   await updateFolderVisibilityLabel();
 }
@@ -5253,6 +5736,18 @@ async function pollForChanges() {
   if (notesEl && notesEl.id === 'notes') return;
   try {
     const info = await api('/api/folder');
+    if (info.current && state.folder && info.current !== state.folder) {
+      if (!$('#project-changed')) {
+        const msg = document.createElement('div');
+        msg.id = 'project-changed';
+        msg.innerHTML = 'The shared Gallery switched projects. <button>Open current project</button>';
+        msg.querySelector('button').onclick = () => location.assign(location.pathname);
+        document.body.appendChild(msg);
+      }
+      return;
+    }
+    $('#project-changed')?.remove();
+    state.scanning = !!(info.scan && info.scan.running);
     if (!info.last_change_at || info.last_change_at === state.lastChangeAt) return;
     const previousTotal = state.totalAssets;
     state.lastChangeAt = info.last_change_at;
@@ -5338,10 +5833,17 @@ function bindTopbar() {
     try {
       const info = await api('/api/folder');
       const recents = (info.recent || []).filter(p => p && p !== state.folder);
-      folderRecent.innerHTML = recents.length
+      const pins = (info.pinned || []).filter(p => p && p.path);
+      const pinHtml = pins.length
+        ? '<div style="font-size:11px;color:#8a877f;margin:8px 0 4px;text-transform:uppercase;letter-spacing:0.5px;">Pinned</div>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">' +
+          pins.map(p => `<button class="recent-item" data-path="${escapeHtml(p.path)}" title="${escapeHtml(p.path)}" style="width:auto;font-family:inherit;font-size:13px;border:1px solid #d8d5cc;${p.path === state.folder ? 'background:var(--primary);color:var(--on-primary);' : ''}">${escapeHtml(p.name || p.path)}</button>`).join('') +
+          '</div>'
+        : '';
+      folderRecent.innerHTML = pinHtml + (recents.length
         ? '<div style="font-size:11px;color:#8a877f;margin:8px 0 4px;text-transform:uppercase;letter-spacing:0.5px;">Recent</div>' +
           recents.map(p => `<button class="recent-item" data-path="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join('')
-        : '';
+        : '');
     } catch {}
     overlay.hidden = false;
     setTimeout(() => folderInput.focus(), 50);
@@ -5351,24 +5853,49 @@ function bindTopbar() {
     let next = (rawPath || '').trim().replace(/^["']|["']$/g, '');
     if (!next || next === state.folder) { closeFolderOverlay(); return; }
     closeFolderOverlay();
-    flashToast('Switching folder & scanning…');
+    flashToast('Switching…');
     try {
+      const canvasWindow = $('#canvas-frame')?.contentWindow;
+      if (canvasWindow?.flushGalleryCanvas && !(await canvasWindow.flushGalleryCanvas())) {
+        flashToast('Save or reload the changed board before switching projects.', 'error');
+        return;
+      }
+      // The server answers at once with the project's saved cards; new
+      // files arrive through the normal change poll while it checks.
       const info = await api('/api/folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: next, scan: true }),
       });
       state.folder = info.current;
+      closeDrawer();
+      restoreFilters();
+      const frame = $('#canvas-frame');
+      frame.removeAttribute('src');
+      delete $('.view-toggle button[data-view="canvas"]').dataset.board;
+      state.boardItems = [];
+      ++boardEpoch; ++shotsRequest; ++sceneRequest; ++canvasFilterRequest;
+      if (document.body.classList.contains('view-canvas')) frame.src = '/canvas?embed=1';
+      history.replaceState(null, '', location.pathname + location.hash);
       state.totalAssets = info.asset_count;
+      state.lastChangeAt = info.last_change_at || 0;
+      state.scanning = !!(info.scan && info.scan.running);
       $('#ep-label').textContent = epLabel(info.current);
+  $('#ep-pill').title = info.current || 'Switch working folder';
       flashToast(`Switched to ${epLabel(info.current)}`);
+      if (state.scanning && state.pollSoon) state.pollSoon();
+      await updateFolderVisibilityLabel();
       await refreshFacets();
       await refresh();
     } catch (e) {
       flashToast('Switch failed: ' + e.message, 'error');
     }
   };
+  $('#gallery-tools').addEventListener('click', e => {
+    if (e.target.closest('button')) $('#gallery-tools').hidePopover();
+  });
   $('#ep-pill').addEventListener('click', openFolderOverlay);
+  state.switchFolder = doSwitchFolder;   // PICKS: the picks panel opens a pick in its own episode
   $('#folder-cancel').addEventListener('click', closeFolderOverlay);
   $('#folder-go').addEventListener('click', () => doSwitchFolder(folderInput.value));
   folderInput.addEventListener('keydown', (e) => {
@@ -5552,12 +6079,28 @@ function bindTopbar() {
     $$('.view-toggle button').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
     const view = b.dataset.view;
+    if (state.canvasDrawer && view !== 'canvas') closeDrawer();
+    clearMultiSelection(); state.lastMultiAnchor=null;
+    $('.canvas').scrollTop = 0;
+    renderCanvasHead();
     // Toggle between grid, scenes, shots, and board views
     $('#grid-root').style.display = 'none';
     $('#grid-more').style.display = 'none';
     $('#scenes-root').style.display = 'none';
     $('#shots-root').style.display = 'none';
     $('#board-root').style.display = 'none';
+    $('#canvas-root').style.display = 'none';
+    document.body.classList.toggle('view-canvas', view === 'canvas');
+    if (view === 'canvas') {
+      $('#canvas-root').style.display = '';
+      const f = $('#canvas-frame');
+      f.onload = () => { if (state.canvasDrawer) closeDrawer(); postCanvasFilters(); };
+      setTimeout(postCanvasFilters, 0);
+      if (!f.getAttribute('src')) f.src = '/canvas?embed=1' + (b.dataset.board ? '&board=' + encodeURIComponent(b.dataset.board) : '');
+      if (location.hash !== '#canvas') history.replaceState(null, '', '#canvas');
+      return;
+    }
+    if (location.hash === '#canvas') history.replaceState(null, '', location.pathname + location.search);
     if (view === 'scenes') {
       $('#scenes-root').style.display = '';
       loadScenesView();
@@ -5572,6 +6115,24 @@ function bindTopbar() {
       $('#grid-more').style.display = state.doneLoading ? 'none' : 'block';
     }
   }));
+
+  if (location.hash === '#canvas') {
+    const cb = $('.view-toggle button[data-view="canvas"]');
+    const bid = new URLSearchParams(location.search).get('board');
+    if (bid) cb.dataset.board = bid;
+    setTimeout(() => cb.click(), 400);
+  }
+  window.addEventListener('message', (e) => {
+    if (e.source !== $('#canvas-frame').contentWindow || e.origin !== location.origin || !e.data) return;
+    if (e.data.type === 'vc-canvas-board' && /^[a-z0-9][a-z0-9-]{0,48}$/.test(e.data.board)) {
+      const url = new URL(location.href);
+      url.searchParams.set('board', e.data.board);
+      history.replaceState(null, '', url);
+      return;
+    }
+    if (e.data.type !== 'vc-canvas-open-asset') return;
+    location.href = '/?q=' + encodeURIComponent(e.data.filename || '');
+  });
 
   // Sidebar collapse toggle (left button in brand + floating handle)
   // Fixes #22 — on narrow viewports the media query force-hides sidebar;
@@ -5613,7 +6174,7 @@ function bindDrawer() {
   $('#drawer-open-finder').addEventListener('click', () => state.selectedId && openInFinder(state.selectedId));
   $('#drawer-sidecar').addEventListener('click', () => {
     if (!state.selectedId) return;
-    const a = state.items.find(x => x.id === state.selectedId);
+    const a = state.drawerAsset?.id === state.selectedId ? state.drawerAsset : drawerItems().find(x => x.id === state.selectedId);
     if (a && a.sidecar_url) window.open(a.sidecar_url, '_blank');
     else flashToast('No sidecar for this asset');
   });
@@ -5697,21 +6258,21 @@ function nextTriageId() {
   // Capture the FOLLOWING asset's id BEFORE the patch: if a status filter is
   // active, patching removes the current item and shifts every index.
   if (state.selectedIndex < 0) return null;
-  const next = state.items[state.selectedIndex + 1];
+  const next = drawerItems()[state.selectedIndex + 1];
   return next ? next.id : null;
 }
 function maybeAutoAdvance(nextId) {
   if (!autoAdvanceOn() || !nextId || !state.selectedId) return;
-  if (!state.items.some(a => a.id === nextId)) return;  // vanished mid-flight
+  if (!drawerItems().some(a => a.id === nextId)) return;  // vanished mid-flight
   selectAsset(nextId);
 }
 
 function navigateDrawer(delta) {
   if (state.selectedIndex < 0) return;
   const next = state.selectedIndex + delta;
-  if (next < 0 || next >= state.items.length) return;
+  if (next < 0 || next >= drawerItems().length) return;
   state.selectedIndex = next;
-  selectAsset(state.items[next].id);
+  selectAsset(drawerItems()[next].id);
 }
 
 function bindKeyboard() {
@@ -6012,6 +6573,7 @@ function openLightbox(asset) {
   lb.strokes = []; lb.current = null; lb.annotating = false;
   $('#lightbox').classList.remove('hidden');
   $('#lb-info').innerHTML = `<b>${escapeHtml(asset.filename)}</b>${asset.size_bytes ? ' · ' + fmtBytes(asset.size_bytes) : ''}${asset.width ? ` · ${asset.width}×${asset.height}` : ''}`;
+  $('#lb-picks').innerHTML = pickButtons(asset, 'lb-btn');
   const img = $('#lb-img');
   img.onload = () => {
     lb.natW = img.naturalWidth;
@@ -6204,13 +6766,203 @@ function bindLightbox() {
 
 function navigateLightbox(delta) {
   if (!lb.open) return;
-  const idx = state.items.findIndex(a => a.id === lb.asset.id);
+  const idx = drawerItems().findIndex(a => a.id === lb.asset.id);
   if (idx < 0) return;
-  const next = state.items[idx + delta];
+  const next = drawerItems()[idx + delta];
   if (!next) return;
   // Also move drawer selection
   selectAsset(next.id);
   openLightbox(next);
+}
+
+// -------- Picks (2026-12-04) --------------------------------------------
+// Shots chosen for the active collection's slots, across every pinned episode.
+// The collection (name + slots) comes from server.json via /api/collections;
+// a pick is the tag pick:<collection>:<slot> on the asset, written by
+// POST /api/picks. With no active collection none of this shows.
+
+function pickHeld(asset) {
+  const c = state.pickCollection;
+  if (!c || !asset) return [];
+  const pre = `pick:${c.id}:`;
+  if (Array.isArray(asset.tags)) {
+    return asset.tags.filter(t => typeof t === 'string' && t.startsWith(pre)).map(t => t.slice(pre.length));
+  }
+  return asset.picks || [];
+}
+
+// One button per slot: cls '' on cards, 'pill' (with labels) in the drawer, 'lb-btn' in the lightbox.
+function pickButtons(asset, cls, withLabel) {
+  const c = state.pickCollection;
+  if (!c || !asset || asset.status === 'draft' || asset.status === 'firing') return '';
+  const held = new Set(pickHeld(asset));
+  return c.slots.map(s => {
+    const on = held.has(s.key);
+    const tip = `${c.name} · ${s.key}: ${s.label}`;
+    return `<button type="button" class="${cls}${on ? ' on' : ''}"${cls === 'pill' ? ` data-on="${on}"` : ''}`
+      + ` data-pick-id="${asset.id}" data-pick-slot="${escapeHtml(s.key)}" title="${escapeHtml(tip)}">`
+      + (withLabel ? `<b>${escapeHtml(s.key)}</b> ${escapeHtml(s.label)}` : escapeHtml(s.key))
+      + '</button>';
+  }).join('');
+}
+
+// Reflect a pick write everywhere this asset is on screen (cards, drawer, lightbox).
+function applyPicks(id, tags) {
+  const merge = (a) => { if (a && a.id === id) { a.tags = tags; a.picks = pickHeld({ tags }); } };
+  state.items.forEach(merge);
+  state.boardItems.forEach(merge);
+  merge(lb.asset);
+  const held = new Set(pickHeld({ tags }));
+  document.querySelectorAll(`[data-pick-id="${id}"]`).forEach(b => {
+    const on = held.has(b.dataset.pickSlot);
+    b.classList.toggle('on', on);
+    if (b.classList.contains('pill')) b.dataset.on = String(on);
+  });
+}
+
+async function postPick(body) {
+  return api('/api/picks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+async function togglePick(id, slot, on) {
+  try {
+    const r = await postPick({ asset_id: id, slot, on });
+    applyPicks(id, r.tags);
+    const s = (state.pickCollection?.slots || []).find(x => x.key === slot);
+    flashToast(on ? `Picked for ${slot}${s && s.label !== slot ? ' · ' + s.label : ''}` : `Removed from ${slot}`);
+    if (state.pickOnly && !r.picks.length) refresh();
+    refreshPicks();
+  } catch (e) {
+    flashToast('Pick failed: ' + e.message, 'error');
+  }
+}
+
+// Capture phase, so a slot button on a card never also opens the drawer.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-pick-slot][data-pick-id]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  togglePick(Number(b.dataset.pickId), b.dataset.pickSlot, !b.classList.contains('on'));
+}, true);
+
+async function loadPickCollection() {
+  let c = null;
+  try {
+    const r = await api('/api/collections');
+    c = (r.collections || []).find(x => x.id === r.active) || null;
+  } catch { return false; }
+  const changed = JSON.stringify(c) !== JSON.stringify(state.pickCollection);
+  state.pickCollection = c;
+  $('#btn-picks').hidden = !c;
+  $('#pick-only-label').hidden = !c;
+  if (c) {
+    $('#picks-name').textContent = c.name;
+    $('#pick-only-name').textContent = c.name;
+    refreshPicks();
+  } else {
+    state.pickOnly = false;
+    $('#chk-pick-only').checked = false;
+    $('#picks-panel').hidden = true;
+  }
+  return changed;
+}
+
+let _picksTimer = null;
+function refreshPicks() {
+  clearTimeout(_picksTimer);
+  _picksTimer = setTimeout(async () => {
+    if (!state.pickCollection) return;
+    try {
+      const data = await api('/api/picks');
+      $('#picks-count').textContent = data.total;
+      if (!$('#picks-panel').hidden) renderPicksPanel(data);
+    } catch { /* count stays as it was */ }
+  }, 250);
+}
+
+function renderPicksPanel(data) {
+  $('#picks-panel-title').textContent = data.collection.name;
+  $('#picks-count').textContent = data.total;
+  const eps = data.folders.filter(f => f.count).length;
+  $('#picks-panel-count').textContent = `${data.total} picked · ${eps} of ${data.folders.length} episodes`;
+  const skipped = data.skipped.length
+    ? `<div class="pk-skipped">Not read: ${data.skipped.map(s => `${escapeHtml(s.name)} (${escapeHtml(s.reason)})`).join(' · ')}</div>`
+    : '';
+  $('#picks-list').innerHTML = data.slots.map(s => `
+    <div class="pk-slot">
+      <div class="pk-slot-head"><b>${escapeHtml(s.key)}</b><span>${escapeHtml(s.label)}</span><span class="dim">${s.picks.length ? s.picks.length + ' picked' : 'empty'}</span></div>
+      <div class="pk-row">${s.picks.length ? s.picks.map(p => `
+        <div class="pk-item" data-folder="${escapeHtml(p.folder)}" data-id="${p.asset_id}" title="${escapeHtml(p.folder_name)} · ${escapeHtml(p.filename)} (click to open)">
+          <div class="pk-thumb"><img loading="lazy" alt="" src="${escapeHtml(p.thumb_url)}" onerror="this.style.display='none'">${p.media_type === 'video' ? '<span class="pk-vid">▶ video</span>' : ''}</div>
+          <div class="pk-ep">${escapeHtml(p.folder_name)}</div>
+          <div class="pk-name">${escapeHtml(p.shot_id || p.filename)}</div>
+          <button type="button" class="pk-x" data-unpick="${escapeHtml(s.key)}" data-folder-key="${escapeHtml(p.folder_key)}" data-id="${p.asset_id}" title="Remove from ${escapeHtml(s.key)}">✕</button>
+        </div>`).join('') : '<div class="pk-empty">Nothing picked yet</div>'}</div>
+    </div>`).join('') + skipped;
+}
+
+// Open a pick: switch to its episode (the folder switcher's own path), then its drawer.
+async function openPick(folder, id) {
+  $('#picks-panel').hidden = true;
+  if (folder !== state.folder) {
+    if (!state.switchFolder) return;
+    await state.switchFolder(folder);
+    if (state.folder !== folder) return;   // the switch failed and said so
+  }
+  if (!state.items.some(a => a.id === id) && !state.pickOnly) {
+    // Not on the first page: show this episode's picks so the drawer has its card.
+    state.pickOnly = true;
+    $('#chk-pick-only').checked = true;
+    await refresh();
+  }
+  await selectAsset(id);
+}
+
+function bindPicks() {
+  const panel = $('#picks-panel');
+  $('#btn-picks').addEventListener('click', async () => {
+    panel.hidden = !panel.hidden;
+    if (panel.hidden) return;
+    $('#picks-list').innerHTML = '<div class="fires-empty">Loading…</div>';
+    try {
+      renderPicksPanel(await api('/api/picks'));
+    } catch (e) {
+      $('#picks-list').innerHTML = `<div class="fires-empty">${escapeHtml(e.message)}</div>`;
+    }
+  });
+  $('#picks-panel-close').addEventListener('click', () => { panel.hidden = true; });
+  $('#chk-pick-only').addEventListener('change', (e) => {
+    state.pickOnly = e.target.checked;
+    clearMultiSelection();
+    refresh();
+  });
+  $('#picks-list').addEventListener('click', async (e) => {
+    const x = e.target.closest('.pk-x');
+    if (x) {
+      e.stopPropagation();
+      try {
+        const r = await postPick({ asset_id: Number(x.dataset.id), slot: x.dataset.unpick, on: false, folder: x.dataset.folderKey });
+        if (r.current) applyPicks(r.asset_id, r.tags);
+        flashToast(`Removed from ${r.slot} · ${r.folder_name}`);
+        if (state.pickOnly && r.current && !r.picks.length) refresh();
+        refreshPicks();
+      } catch (err) {
+        flashToast('Remove failed: ' + err.message, 'error');
+      }
+      return;
+    }
+    const item = e.target.closest('.pk-item');
+    if (item) openPick(item.dataset.folder, Number(item.dataset.id));
+  });
+  // An agent may set picks or the active collection over HTTP: catch up when the tab comes back.
+  window.addEventListener('focus', () => {
+    loadPickCollection().then(changed => { if (changed) refresh(); });
+  });
 }
 
 // -------- Boot --------------------------------------------------------
@@ -6235,8 +6987,8 @@ function navigateLightbox(delta) {
 
   // Hydrate filters from URL query params so links like ?media_type=video work
   const _qs = new URLSearchParams(window.location.search);
-  ['status','source_type','model','workflow','scene','shot_id','media_type','q'].forEach(k => {
-    if (_qs.has(k)) state.filters[k] = _qs.get(k);
+  [...FILTER_PROP_ORDER,'q','seen_after'].forEach(k => {
+    if (_qs.has(k)) state.filters[k] = filterValue(_qs.getAll(k));
   });
   if (_qs.get('has_prompt') === '1') state.filters.has_prompt = true;
   if (_qs.get('has_sidecar') === '1') state.filters.has_sidecar = true;
@@ -6244,7 +6996,7 @@ function navigateLightbox(delta) {
 
   try {
     await refreshFolder();
-    await refreshFacets();
+    if (!_qs.size) restoreFilters();
   } catch (e) {
     flashToast('Server unreachable: ' + e.message, 'error');
   }
@@ -6255,6 +7007,8 @@ function navigateLightbox(delta) {
   bindKeyboard();
   bindScroll();
   bindFires();
+  bindPicks();
+  await loadPickCollection();   // before the first render, so cards carry their slot buttons
   // Multi-select bar's clear button
   const msClear = $('#ms-clear');
   if (msClear) msClear.addEventListener('click', clearMultiSelection);
@@ -6275,13 +7029,13 @@ function navigateLightbox(delta) {
     if (x) {
       const key = x.dataset.filter;
       if (key && state.filters.hasOwnProperty(key)) {
-        state.filters[key] = '';
-        refresh();
+        state.filters[key] = typeof state.filters[key] === 'boolean' ? false : '';
+        syncFilterControls(); refresh();
       }
       return;
     }
     if (e.target.id === 'fb-clear-all') {
-      Object.keys(state.filters).forEach(k => state.filters[k] = '');
+      state.filters = emptyFilterDefaults(); syncFilterControls();
       refresh();
     }
   });
@@ -6290,20 +7044,8 @@ function navigateLightbox(delta) {
     btn.addEventListener('click', async () => {
       const status = btn.dataset.status;
       if (!status) return; // skip non-status buttons (select-all, compare, etc.)
-      const selectedIds = Array.from(state.multiSelection);
-      if (!selectedIds.length) return;
-      // Expand any cover-card IDs to include all stack member IDs
-      const renderItems = state._renderItems || state.items;
-      const expandedIds = new Set();
-      selectedIds.forEach(sid => {
-        const cover = renderItems.find(x => x.id === sid);
-        if (cover && cover._stack && cover._stack.members) {
-          cover._stack.members.forEach(m => expandedIds.add(m.id));
-        } else {
-          expandedIds.add(sid);
-        }
-      });
-      const ids = Array.from(expandedIds);
+      const ids = Array.from(selectedFiles());
+      if (!ids.length) return;
       try {
         const res = await api('/api/assets/bulk-status', {
           method: 'POST',
@@ -6329,19 +7071,8 @@ function navigateLightbox(delta) {
         scene = (prompt('New segment name:') || '').trim();
         if (!scene) { msSegment.value = ''; return; }
       }
-      const selectedIds = Array.from(state.multiSelection);
-      if (!selectedIds.length) { msSegment.value = ''; return; }
-      // Expand any cover-card IDs to include all stack member IDs
-      const renderItems = state._renderItems || state.items;
-      const expandedIds = new Set();
-      selectedIds.forEach(sid => {
-        const cover = renderItems.find(x => x.id === sid);
-        if (cover && cover._stack && cover._stack.members) {
-          cover._stack.members.forEach(m => expandedIds.add(m.id));
-        } else {
-          expandedIds.add(sid);
-        }
-      });
+      const expandedIds = selectedFiles();
+      if (!expandedIds.size) { msSegment.value=''; return; }
       try {
         const res = await api('/api/assets/bulk-scene', {
           method: 'POST',
@@ -6366,8 +7097,10 @@ function navigateLightbox(delta) {
   $('#btn-folder-visibility').addEventListener('click', openFolderVisibility);
   const chkLatest = $('#chk-latest-only');
   if (chkLatest) {
+    chkLatest.checked = state.stackVersions;
     chkLatest.addEventListener('change', () => {
       state.stackVersions = chkLatest.checked;
+      savePref(PREF_KEYS.stackVersions, state.stackVersions ? '1' : '0');
       refresh();
     });
   }
@@ -6396,7 +7129,7 @@ function navigateLightbox(delta) {
   if (state.filters.q) $('#search').value = state.filters.q;
   if (state.filters.media_type) {
     $$('#filter-media button').forEach(b => {
-      b.classList.toggle('active', b.dataset.media === state.filters.media_type);
+      b.classList.toggle('active', (filterList(state.filters.media_type).includes(b.dataset.media) || (!b.dataset.media && !state.filters.media_type)));
     });
   }
   if (state.filters.has_prompt) $('#toggle-prompt')?.classList.add('on');
@@ -6456,9 +7189,11 @@ function navigateLightbox(delta) {
   // pollForChanges if scanning ever ran longer than 5s).
   const pollLoop = async () => {
     try { await pollForChanges(); } catch {}
-    setTimeout(pollLoop, 5000);
+    clearTimeout(state.pollTimer);
+    state.pollTimer = setTimeout(pollLoop, state.scanning ? 1000 : 5000);  // quicker while a scan brings in new cards
   };
-  setTimeout(pollLoop, 5000);
+  state.pollSoon = () => { clearTimeout(state.pollTimer); state.pollTimer = setTimeout(pollLoop, 1000); };
+  state.pollTimer = setTimeout(pollLoop, 5000);
 })();
 </script>
 

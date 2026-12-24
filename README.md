@@ -64,7 +64,7 @@ What this will never become:
 ## Quick start
 
 ```bash
-cd "/Users/ayo/Coding projects/vc-gallery"
+cd vc-gallery
 python3 vc_gallery_serve.py
 # open http://localhost:8770/
 ```
@@ -97,6 +97,7 @@ First load: click the **EP pill** at the top-left to point the server at a worki
 | `vc_gallery_test.py` | End-to-end test harness — 48 tests, zero HF spend |
 | `vc_gallery_backfill_hf_links.py` | One-time backfill of Higgsfield job URLs into notes |
 | `visual_chef_gallery.html` | The dashboard (single-page vanilla JS, no framework) |
+| `vc_gallery_picks.py` | Picks: shots chosen for a named collection's slots across pinned episodes (tags `pick:<collection>:<slot>`); collections in `server.json` |
 | `hf_gen_with_sidecar.py` | Higgsfield wrapper — fires one generation end-to-end, writes the asset row directly |
 | `jsonl_append.py` | Atomic flock-safe JSONL writer |
 | `write_media_sidecar.py` / `write_companion_note.py` | Legacy sidecar emitters — deprecated 2026-05-13, DB is the truth |
@@ -107,8 +108,8 @@ Every endpoint usable from `curl` or any agent. UI is a thin wrapper.
 
 ```
 GET  /                              dashboard HTML (no-store cached)
-GET  /api/folder                    current working folder + asset count + watermark
-POST /api/folder                    switch working folder (triggers scan)
+GET  /api/folder                    current working folder + asset count + watermark + scan progress
+POST /api/folder                    switch working folder: returns at once with the saved index; the scan runs in the background (newest first, hidden and frame-dump folders skipped)
 GET  /api/assets                    list with status/source/media_type/workflow/shot_id/scene/q filters
 GET  /api/assets/<id>               full asset detail — prompt, refs_resolved, hf_url, draft block
 PATCH /api/assets/<id>              update status (writes a review history row)
@@ -132,17 +133,32 @@ GET  /api/debug/recent-events       JSONL event tail (severity/source/event_filt
 GET  /media/<id>                    HTTP Range-capable media serve
 GET  /thumb/<sha>.jpg               cached thumb (ffmpeg-extracted for videos)
 GET  /ref?path=<absolute>           serve a reference image — strict allowlist (STATE.folder, ~/Desktop, VC_REF_ALLOW_ROOTS)
+
+GET  /api/canvas                   list saved boards for this project
+GET  /api/canvas/<id>              read a board
+POST /api/canvas/<id>/arrange      sync the automatic layout
+GET  /api/scenes                   segment groups and stage bands for matching files
+
+GET  /api/collections               {active, collections} from server.json (Picks)
+POST /api/collections               create/update a collection {id,name,slots}, set active, or delete
+GET  /api/picks?collection=<id>     picks from every pinned folder + the current one, grouped by slot
+POST /api/picks                     {asset_id, slot, on, collection?, folder?} add/remove tag pick:<id>:<slot>
+GET  /pick-thumb/<key>/<sha>.jpg    a pick's thumbnail from a pinned folder's .thumb_cache
 ```
 
 Coming in v0.3: `/api/obsidian/embed`, `/api/obsidian/shot-card`, `/api/obsidian/shot-cards` — see [ROADMAP.md](ROADMAP.md).
 
 ## Tests
 
+Run these commands from the source checkout. The browser tests start an isolated local Gallery with disposable files. Use Python 3.11 or later and install ffmpeg for video previews.
+
 ```bash
-python3 vc_gallery_test.py
+python3 -m pip install pytest pillow pyyaml playwright
+python3 -m playwright install chromium
+python3 -m pytest -q tests
 ```
 
-48/48 should pass. No HF spend — uses local drafts + endpoint contracts only.
+Only set `VC_GALLERY_TEST_URL` to point at a disposable test server. Browser tests exercise review controls.
 
 ## Health + introspection
 
@@ -181,3 +197,16 @@ MIT. See [LICENSE](LICENSE).
 - [ROADMAP.md](ROADMAP.md) — phased plan + open milestones
 - [`.github/ISSUE_TEMPLATE/bug.md`](.github/ISSUE_TEMPLATE/bug.md) — the mandatory backlog format
 - GitHub Issues at https://github.com/ayotho/vc-gallery/issues — current backlog
+
+## Canvas and Segments
+
+New projects open a main Canvas grouped by Gallery segment. Within a segment, headings follow the stage order in `stage_rules.json`, then the kind of work. For example, choose **Craft → Blocking → Apply** to find playblasts across subjects. Use **Jump to…** to focus a section and **Fit** to return to the overview. In Segments, **View on Canvas** carries a subject across. Drag a segment heading to change its order in this project.
+
+- A segment comes from the existing scene field. Unassigned files stay visible. Select cards and use the Segment menu to assign them. Changing a generator or folder does not create a new segment.
+- Identical shot IDs only stack within a segment, stage and craft. A pick changes the cover. Use **All versions** on Canvas to expand the stack. Grid remembers the Stack checkbox. Board shows individual files and pages each status independently. Drafts and firing jobs remain in Grid.
+- Audio has a waveform and plays on demand. Hidden folders stay outside the automatic layout. Manage them under **••• → Folders**. Show hidden temporarily includes indexed files in browsing results. Canvas only places assets when the project allows their folders.
+- Check multiple values under **Filter** and click **Apply**. Matching any checked value satisfies that property. Different properties narrow the result together. Save combinations in Presets. A link with explicit filters takes priority over remembered project filters.
+- Existing main boards retain their layout. The explicit `segment_boards` setting selects flat subjects. The `compact_boards` setting retains the compact arrangement. For an isolated new board, send `{"by":"unified"}` to `POST /api/canvas/<new-id>/arrange`. Avoid replacing an existing board. Project stage exceptions belong in `.vc_meta/scan.json` under `stage_rules`.
+- API clients can repeat filter keys, for example `/api/assets?scene=A&scene=B&craft=Blocking`. Add `ids_only=1` for the full list of matching IDs. Board reads, saves and asset edits from the app carry a URL-encoded project path in `X-Gallery-Folder`. A 409 means the project or board changed. Reopen the correct project before editing.
+- Older projects can use **+ Segment view** in the board menu. This creates a separate automatic board and leaves existing layouts intact. **More → Show frames** restores shaded group boundaries. Space-drag pans the board. Shift+1 fits the board and Shift+2 zooms to the selection.
+- Inside Gallery, clicking an asset on Canvas opens the Grid drawer with the board’s versions, review actions, notes and linked references. The standalone `/canvas` page retains its compact inspector. The active folder’s `.visual_chef/visual_chef.db` owns segment assignments in `assets.scene`. Saved board layouts live in `.visual_chef/canvases/`.

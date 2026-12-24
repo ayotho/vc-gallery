@@ -3,8 +3,8 @@
 
 Usage:
     python3 vc_gallery_scan.py \\
-        --source "/Users/ayo/Desktop/Client/Dave/BTW/EP8" \\
-        --db    "clients/BTW_Documentary/Projects/Episode_8/production/config/visual_chef.db"
+        --source "/path/to/working-folder" \\
+        --db    "/path/to/working-folder/.visual_chef/visual_chef.db"
 
 Options:
     --recurse        Walk subdirectories too (default: top-level only).
@@ -69,11 +69,46 @@ import re as _re
 _SHOT_ID_RE = _re.compile(r'(?:^|[_\-\s])(SH\d+[A-Z]?)(?=[_\-\s.]|$)', _re.IGNORECASE)
 
 
-def extract_shot_id(filename: str) -> str | None:
+def extract_shot_id(filename: str, patterns=()) -> str | None:
     """Extract a shot_id like 'SH450' or 'SH1740A' from a filename.
-    Returns the uppercased shot_id or None if no match."""
+    Returns the uppercased shot_id or None if no match.
+
+    `patterns`: a project's own naming, tried in order after the house SH### rule; each is a compiled regex
+    whose first group is the shot (see shot_patterns())."""
     m = _SHOT_ID_RE.search(filename)
-    return m.group(1).upper() if m else None
+    if m:
+        return m.group(1).upper()
+    for rx in patterns:
+        rx, const = rx if isinstance(rx, tuple) else (rx, None)
+        m = rx.search(filename)
+        if m and const:
+            return const.upper()
+        if m and rx.groups and m.group(1):
+            return m.group(1).upper()
+    return None
+
+
+def shot_patterns(source) -> list:
+    """A project's shot naming, from <folder>/.vc_meta/scan.json  {"shot_patterns": ["regex with one group", ...]}.
+    Lets a job that names files LF02_..., AS01_... stack its versions per shot like SH### files do, without
+    renaming anything. A bad pattern is skipped, never fatal."""
+    try:
+        raw = json.loads((Path(source) / ".vc_meta" / "scan.json").read_text()).get("shot_patterns", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    out = []
+    for p in raw:
+        try:
+            if isinstance(p, dict):     # {"match": regex, "shot": "INTRO"}: every file that matches is that one shot
+                if p.get("match") and p.get("shot"):
+                    out.append((_re.compile(str(p["match"]), _re.IGNORECASE), str(p["shot"])))
+                continue
+            rx = _re.compile(str(p), _re.IGNORECASE)
+            if rx.groups >= 1:
+                out.append(rx)
+        except _re.error:
+            pass
+    return out
 
 
 def probe_media_dimensions(media_path) -> dict:
@@ -141,6 +176,8 @@ def probe_has_audio(media_path) -> bool | None:
             return None
     except OSError:
         return None
+    if p.suffix.lower() in lib.AUDIO_EXTS:
+        return True
     if p.suffix.lower() not in lib.VIDEO_EXTS:
         return None
     try:
@@ -155,7 +192,7 @@ def probe_has_audio(media_path) -> bool | None:
 
 
 # Directory basenames recursive scan never enters. Project roots (Tallvue
-# commercials, BTW episode trees, etc.) often sit BESIDE gallery drops and
+# commercials, episodic productions, etc.) often sit BESIDE gallery drops and
 # contain hundreds of UI refs / design exports that are not director review
 # media. Without this list, recurse=True floods "Newest first" with child
 # scaffolding and buries the actual root drops the director just added.
@@ -169,9 +206,23 @@ SCAN_SKIP_DIR_NAMES = frozenset({
 })
 
 
+def _skip_names(source: Path) -> frozenset:
+    """The skip list for one working folder. A project whose real work sits in a normally skipped folder
+    (e.g. a spec job that keeps everything under development/) opts in with
+    <folder>/.vc_meta/scan.json  {"include_dirs": ["development"]} ."""
+    try:
+        inc = json.loads((Path(source) / ".vc_meta" / "scan.json").read_text()).get("include_dirs", [])
+        return SCAN_SKIP_DIR_NAMES - {str(x) for x in inc if not str(x).startswith(".")}
+    except (OSError, ValueError, AttributeError):
+        return SCAN_SKIP_DIR_NAMES
+
+
 def _rel_parts_under_source(path: Path, source: Path) -> tuple[str, ...]:
     try:
-        return path.resolve().relative_to(source.resolve()).parts
+        try:                                # a shortcut (symlink) counts as where it sits, not where it points
+            return Path(os.path.abspath(path)).relative_to(source.resolve()).parts
+        except ValueError:
+            return path.resolve().relative_to(source.resolve()).parts
     except (ValueError, OSError):
         return path.parts
 
@@ -181,7 +232,8 @@ def _is_skipped_scan_path(path: Path, source: Path) -> bool:
     parts = _rel_parts_under_source(path, source)
     # For files, only directory components count; for dirs, all parts count.
     check = parts if path.is_dir() else parts[:-1]
-    return any(part in SCAN_SKIP_DIR_NAMES for part in check)
+    skip = _skip_names(source)
+    return any(part in skip for part in check)
 
 
 def _is_internal_gallery_path(path: Path, source: Path) -> bool:
@@ -189,7 +241,117 @@ def _is_internal_gallery_path(path: Path, source: Path) -> bool:
     return _is_skipped_scan_path(path, source)
 
 
-def _iter_media_files(source: Path, recurse: bool):
+# ---------------------------------------------------------------------------
+# Image-sequence folders.
+# A large project held ~11k media files, ~90% render / QA frame dumps. Probing every frame
+# took minutes on a project switch. A folder that holds only stills, most of
+# them one numbered run (pov_0001.png, pov_0002.png ...), is a frame dump: the
+# scan records it, skips its files and the Gallery hides it. Version marks
+# (hero_v003.png) are never frames, and a folder with any video or audio in it
+# is a review folder, never a sequence.
+# ---------------------------------------------------------------------------
+SEQ_MIN_FRAMES = 24
+SEQ_SHARE = 0.8
+SEQ_MAX_STEP = 12
+# A render writes its frames seconds apart; numbered stills (look_001 ...
+# look_100, board panels) arrive minutes or hours apart. Median gap between
+# neighbouring frames' modified times must be under this.
+SEQ_MAX_GAP_SEC = 60.0
+_SEQ_TAIL = _re.compile(r"^(.*?)(\d+)$")
+_VERSION_MARK = _re.compile(r"[vV]$")
+
+
+def is_image_sequence_dir(names, mtime_of=None) -> bool:
+    """True for a frame dump. `mtime_of(name)` (optional) gives a file's
+    modified time; with it, frames written far apart are not a sequence."""
+    stems = []
+    ext_of = {}
+    for name in names:
+        ext = os.path.splitext(name)[1].lower()
+        if ext in lib.IMAGE_EXTS:
+            stem = os.path.splitext(name)[0]
+            stems.append(stem)
+            ext_of[stem] = name
+        elif ext in lib.MEDIA_EXTS:
+            return False
+    if len(stems) < SEQ_MIN_FRAMES:
+        return False
+    runs: dict = {}
+    for stem in stems:
+        m = _SEQ_TAIL.match(stem)
+        if not m or _VERSION_MARK.search(m.group(1)):
+            continue
+        runs.setdefault(m.group(1), []).append((int(m.group(2)), ext_of[stem]))
+    if not runs:
+        return False
+    run = sorted(max(runs.values(), key=len))
+    if len(run) < SEQ_MIN_FRAMES or len(run) < SEQ_SHARE * len(stems):
+        return False
+    steps = sorted(b[0] - a[0] for a, b in zip(run, run[1:]))
+    if not 1 <= steps[len(steps) // 2] <= SEQ_MAX_STEP:
+        return False
+    if mtime_of is None:
+        return True
+    try:
+        times = [mtime_of(name) for _n, name in run]
+    except OSError:
+        return False
+    gaps = sorted(abs(b - a) for a, b in zip(times, times[1:]))
+    return gaps[len(gaps) // 2] <= SEQ_MAX_GAP_SEC
+
+
+def _walk_plan(source: Path):
+    """What the recursive walk should skip for this project: (prune(rel) -> bool,
+    folders the director has shown, whether sequence detection is on).
+    Reads the same rule the Gallery uses to hide folders, so the scan never
+    probes what the Gallery would hide anyway."""
+    try:
+        import vc_gallery_canvas as vis
+        prune, shown = vis.scan_prune_test(source)
+        return prune, shown, vis.hide_sequences(source)
+    except Exception:  # noqa: BLE001 — never let a bad visibility file stop a scan
+        return (lambda _rel: False), set(), True
+
+
+def change_signature(source: Path) -> dict:
+    """A cheap fingerprint of every media file the scan would look at:
+    {relative path: (size, mtime)}, plus each skipped frame-dump folder's
+    modified time. The watcher compares two of these to notice a new take
+    anywhere in the project, not just the top folder (#228: a take saved in
+    regen/shot_sequence/... was never picked up)."""
+    source = source.resolve()
+    skip = _skip_names(source)
+    prune, shown, detect = _walk_plan(source)
+    try:
+        import vc_gallery_canvas as vis
+        seq = vis.sequence_dirs(source) if detect else set()
+    except Exception:  # noqa: BLE001
+        seq = set()
+    sig: dict = {}
+    for dirpath, dirnames, filenames in os.walk(source):
+        rel = os.path.relpath(dirpath, source).replace(os.sep, "/")
+        rel = "" if rel == "." else rel
+        dirnames[:] = [d for d in dirnames
+                       if d not in skip and not d.startswith(".")
+                       and not prune(f"{rel}/{d}" if rel else d)]
+        if rel in seq and rel not in shown:
+            try:
+                sig[rel + "/"] = os.stat(dirpath).st_mtime
+            except OSError:
+                pass
+            continue
+        for name in filenames:
+            if os.path.splitext(name)[1].lower() not in lib.MEDIA_EXTS:
+                continue
+            try:
+                st = os.stat(os.path.join(dirpath, name))
+            except OSError:
+                continue
+            sig[f"{rel}/{name}" if rel else name] = (st.st_size, st.st_mtime)
+    return sig
+
+
+def _iter_media_files(source: Path, recurse: bool, walk: dict | None = None):
     """Yield Path objects for media files in source.
 
     Skips 0-byte files — they're placeholder reservations from the wrapper's
@@ -220,27 +382,56 @@ def _iter_media_files(source: Path, recurse: bool):
         return
 
     # Recursive: os.walk so we can prune skip-dirs before descending.
+    # The walk itself is cheap (large project: 11k files in 0.05 s); probing is what
+    # costs. So collect first, skip what the Gallery hides, then hand files
+    # back newest first: new takes land in the Gallery within seconds even
+    # on a project the scan has never seen.
+    # `walk` (optional) receives what the walk found: "sequences" (folders
+    # detected as frame dumps), "visited" (every folder walked), "pruned".
     source = source.resolve()
+    skip = _skip_names(source)
+    prune, shown, detect = _walk_plan(source)
+    found = walk if walk is not None else {}
+    found.setdefault("sequences", set())
+    found.setdefault("visited", set())
+    found.setdefault("pruned", set())
+    picked = []
     for dirpath, dirnames, filenames in os.walk(source):
-        # Prune in-place — prevents descent into scaffolding / internals.
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in SCAN_SKIP_DIR_NAMES and not d.startswith(".")
-        ]
-        for name in filenames:
-            p = Path(dirpath) / name
-            if p.suffix.lower() not in lib.MEDIA_EXTS:
+        rel = os.path.relpath(dirpath, source).replace(os.sep, "/")
+        rel = "" if rel == "." else rel
+        # Prune in-place — prevents descent into scaffolding / internals,
+        # and into folders the director hid (by hand or by the hide rule).
+        keep = []
+        for d in dirnames:
+            if d in skip or d.startswith("."):
                 continue
+            sub = f"{rel}/{d}" if rel else d
+            if prune(sub):
+                found["pruned"].add(sub)
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        found["visited"].add(rel)
+        if rel and detect and rel not in shown and is_image_sequence_dir(
+                filenames, lambda n, d=dirpath: os.stat(os.path.join(d, n)).st_mtime):
+            found["sequences"].add(rel)
+            continue  # frame dump: skip its files, still walk its subfolders
+        for name in filenames:
+            if os.path.splitext(name)[1].lower() not in lib.MEDIA_EXTS:
+                continue
+            if name.endswith(".tmp") or ".tmp." in name or name.startswith("temp_conform_"):
+                continue
+            p = Path(dirpath) / name
             try:
-                if p.stat().st_size == 0:
-                    continue
+                st = p.stat()
             except OSError:
                 continue
-            if p.name.endswith(".tmp") or ".tmp." in p.name:
+            if st.st_size == 0:
                 continue
-            if p.name.startswith("temp_conform_"):
-                continue
-            yield p
+            picked.append((st.st_mtime, p))
+    picked.sort(key=lambda t: t[0], reverse=True)
+    for _mtime, p in picked:
+        yield p
 
 
 # A live fire holds its 0-byte placeholder for at most wait_timeout (≤30 min
@@ -250,39 +441,69 @@ def _iter_media_files(source: Path, recurse: bool):
 # files block refires and trip /api/health forever).
 STALE_PLACEHOLDER_AGE_SEC = 2 * 3600
 
-# If a newly scanned file's mtime is older than this, stamp first_seen_at to
-# the mtime instead of "now". Stops recursive bulk imports of old session
-# folders from monopolizing Newest first. Files touched within the window
-# keep first_seen=now so preserved-mtime copies (cp -p / Drive sync) still
-# surface when just dropped into the gallery.
+# Preserve arrival time for recent cp -p / Drive drops into an indexed folder.
+# Older imports keep their historical order, as do *all* files on initial index.
 FIRST_SEEN_FRESH_WINDOW_SEC = 2 * 3600
+BULK_FIRST_SEEN_CLUSTER_MIN = 6
+BULK_FIRST_SEEN_MAX_GAP_SEC = 10
 
 
-def _first_seen_for_new_file(mtime: float | None) -> float:
-    now = time.time()
-    m = float(mtime if mtime is not None else now)
-    if now - m > FIRST_SEEN_FRESH_WINDOW_SEC:
-        return m
+def _first_seen_for_new_file(mtime: float | None, *, initial=False, started=None) -> float:
+    # All arrivals in one watcher pass share a timestamp. Recent/oldest sorts
+    # break that tie by mtime, never by the order in which ffprobe finished.
+    now = time.time() if started is None else started
+    if mtime is not None and (initial or now - mtime > FIRST_SEEN_FRESH_WINDOW_SEC):
+        return mtime
     return now
 
 
-def _heal_inflated_first_seen(conn) -> int:
-    """Collapse bulk-import first_seen stamps back to file mtime.
+def _begin_index(conn) -> bool:
+    """Remember an incomplete initial index across a folder switch or restart."""
+    conn.execute("CREATE TABLE IF NOT EXISTS gallery_scan_state (key TEXT PRIMARY KEY)")
+    if not conn.execute("SELECT 1 FROM assets WHERE status NOT IN ('draft','firing') LIMIT 1").fetchone():
+        conn.execute("INSERT OR IGNORE INTO gallery_scan_state VALUES ('initial')")
+    return bool(conn.execute("SELECT 1 FROM gallery_scan_state WHERE key='initial'").fetchone())
 
-    Heals rows where first_seen_at was set to scan-time for historical files
-    (first_seen much newer than mtime). Leaves fresh drops alone.
+
+def _heal_inflated_first_seen(conn) -> int:
+    """Repair old imports without moving genuine watcher arrivals backwards.
+
+    The former recursive scan walked newest first and gave later IDs later
+    timestamps, *inverting* write order. Match that signature across clock
+    minute boundaries. Shared timestamps from current watcher passes do not
+    qualify. A few copies in the same minute alone are not sufficient.
     """
     cur = conn.execute(
         """
         UPDATE assets
            SET first_seen_at = file_modified_at
-         WHERE file_modified_at IS NOT NULL
-           AND first_seen_at IS NOT NULL
-           AND (first_seen_at - file_modified_at) > ?
+         WHERE (first_seen_at - file_modified_at) > ?
         """,
         (FIRST_SEEN_FRESH_WINDOW_SEC,),
     )
-    return cur.rowcount
+    # Only legacy projects need the burst repair. Separate, genuine drops
+    # into the new watcher could otherwise eventually mimic that pattern.
+    once = conn.execute("INSERT OR IGNORE INTO gallery_scan_state VALUES ('legacy_order_checked')")
+    if not once.rowcount:
+        return cur.rowcount
+    burst, repair = [], []
+    for row in conn.execute(
+        "SELECT id, first_seen_at, file_modified_at FROM assets "
+        "WHERE first_seen_at > file_modified_at AND status NOT IN ('draft','firing') ORDER BY id"
+    ):
+        if burst:
+            last_id, last_seen, last_modified = burst[-1]
+            if not (row[0] == last_id + 1 and 0 < row[1] - last_seen <= BULK_FIRST_SEEN_MAX_GAP_SEC
+                    and row[2] <= last_modified):
+                burst.clear()
+        burst.append(row)
+        if len(burst) == BULK_FIRST_SEEN_CLUSTER_MIN:
+            repair.extend((item[0],) for item in burst)
+        elif len(burst) > BULK_FIRST_SEEN_CLUSTER_MIN:
+            repair.append((row[0],))
+    if repair:
+        conn.executemany("UPDATE assets SET first_seen_at=file_modified_at WHERE id=?", repair)
+    return cur.rowcount + len(repair)
 
 
 def _iter_scan_files(source: Path, recurse: bool):
@@ -293,10 +514,11 @@ def _iter_scan_files(source: Path, recurse: bool):
                 yield p
         return
     source_res = source.resolve()
+    skip = _skip_names(source_res)
     for dirpath, dirnames, filenames in os.walk(source_res):
         dirnames[:] = [
             d for d in dirnames
-            if d not in SCAN_SKIP_DIR_NAMES and not d.startswith(".")
+            if d not in skip and not d.startswith(".")
         ]
         for name in filenames:
             yield Path(dirpath) / name
@@ -345,10 +567,16 @@ def _prune_skipped_dir_assets(conn, source: Path, log_target: Path) -> int:
         (source_res, prefix + "%"),
     ).fetchall()
     removed = 0
+    # API-staged drafts live at synthetic <gallery>/.drafts/<name>.draft.json
+    # paths; `.drafts` is a skipped dir name, so without this guard every
+    # rescan deleted every staged draft (same exemption as the orphan sweep).
+    synthetic_marker = f"{os.sep}.drafts{os.sep}"
     for r in rows:
         try:
             p = Path(r["file_path"])
         except TypeError:
+            continue
+        if synthetic_marker in str(p):
             continue
         if not _is_skipped_scan_path(p, source):
             continue
@@ -388,7 +616,7 @@ def _row_for(media: Path, sidecar: Path | None) -> tuple[dict, dict | None]:
     # changed (~80s of wasted CPU per server restart). _upsert_asset has the
     # existing-row context to decide if probing is necessary.
     row = {
-        "file_path": str(media.resolve()),
+        "file_path": os.path.abspath(media),   # not resolve(): a symlinked file is catalogued where it sits
         "filename": media.name,
         "media_type": lib.media_type_for(media.suffix),
         "size_bytes": stat.st_size,
@@ -480,7 +708,10 @@ def _find_renamed_ghost(conn, gallery_dir: str, size_bytes: int, mtime: float) -
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _upsert_asset(conn, row: dict) -> tuple[int, str]:
+_PROBE_MISSES: set = set()
+
+
+def _upsert_asset(conn, row: dict, *, initial=False, started=None) -> tuple[int, str]:
     """Insert or update an asset. Returns (asset_id, 'added' | 'updated' | 'unchanged').
 
     Probes width/height/duration via ffprobe ONLY when:
@@ -573,19 +804,14 @@ def _upsert_asset(conn, row: dict) -> tuple[int, str]:
         base, ver = lib.strip_variant_suffix(Path(row["file_path"]).stem)
         if ver is not None:
             row["stack_id"] = base
-        cols = ", ".join(ASSET_COLUMNS)
-        placeholders = ", ".join("?" for _ in ASSET_COLUMNS)
+        # Store the correct timestamp atomically with the row. A second
+        # UPDATE used to expose the schema default during a background scan.
+        cols = ", ".join(ASSET_COLUMNS + ["first_seen_at"])
         values = [row[c] for c in ASSET_COLUMNS]
-        cur = conn.execute(
-            f"INSERT INTO assets ({cols}) VALUES ({placeholders})",
-            values,
-        )
+        values.append(_first_seen_for_new_file(row["file_modified_at"], initial=initial, started=started))
+        placeholders = ", ".join("?" for _ in values)
+        cur = conn.execute(f"INSERT INTO assets ({cols}) VALUES ({placeholders})", values)
         asset_id = cur.lastrowid
-        # Override schema default first_seen=now for historical bulk imports.
-        conn.execute(
-            "UPDATE assets SET first_seen_at = ? WHERE id = ?",
-            (_first_seen_for_new_file(row.get("file_modified_at")), asset_id),
-        )
         _upsert_job(conn, asset_id, row)
         # Rescue prompt + refs from a co-located .failed.json if present
         # (wrapper exited 6 — image saved, DB write failed).
@@ -608,21 +834,36 @@ def _upsert_asset(conn, row: dict) -> tuple[int, str]:
     if unchanged:
         backfill_sets = []
         backfill_vals = []
-        if old_w is None or old_h is None:
+        # Audio has no width/height, so test its duration instead (28 project
+        # audio rows were re-probed on every scan). A probe that came back
+        # empty for this exact file is not retried until the file changes or
+        # the server restarts.
+        is_audio = row["media_type"] == "audio"
+        missing = (old_dur is None) if is_audio else (old_w is None or old_h is None)
+        miss_key = (row["file_path"], row["size_bytes"], row["file_modified_at"])
+        if missing and miss_key not in _PROBE_MISSES:
             dims = probe_media_dimensions(row["file_path"])
-            if dims["width"] is not None or dims["height"] is not None:
+            if is_audio and dims["duration_sec"] is not None:
+                backfill_sets.append("duration_sec = ?")
+                backfill_vals.append(dims["duration_sec"])
+            elif not is_audio and (dims["width"] is not None or dims["height"] is not None):
                 backfill_sets.extend(["width = ?", "height = ?", "duration_sec = COALESCE(?, duration_sec)"])
                 backfill_vals.extend([dims["width"], dims["height"], dims["duration_sec"]])
+            else:
+                _PROBE_MISSES.add(miss_key)
         if old_stack_id is None:
             base, ver = lib.strip_variant_suffix(Path(row["file_path"]).stem)
             if ver is not None:
                 backfill_sets.append("stack_id = ?")
                 backfill_vals.append(base)
-        if old_has_audio is None and Path(row["file_path"]).suffix.lower() in lib.VIDEO_EXTS:
+        if (old_has_audio is None and Path(row["file_path"]).suffix.lower() in lib.VIDEO_EXTS
+                and ("audio",) + miss_key not in _PROBE_MISSES):
             ha = probe_has_audio(row["file_path"])
             if ha is not None:
                 backfill_sets.append("has_audio = ?")
                 backfill_vals.append(1 if ha else 0)
+            else:
+                _PROBE_MISSES.add(("audio",) + miss_key)
         if backfill_sets:
             backfill_vals.append(asset_id)
             conn.execute(
@@ -819,7 +1060,7 @@ def _reconcile_renames(conn, source: Path, log_target: Path) -> int:
                 return
         except OSError:
             return
-        if str(p.resolve()) not in db_paths:
+        if os.path.abspath(p) not in db_paths and str(p.resolve()) not in db_paths:
             on_disk_unmatched.setdefault(p.name, []).append(p)
 
     for p in source.iterdir():
@@ -860,6 +1101,24 @@ def _reconcile_renames(conn, source: Path, log_target: Path) -> int:
     return renames
 
 
+def _record_skipped_dirs(source: Path, walk: dict) -> None:
+    """Keep the project's list of skipped folders current. Folders whose
+    parent this walk visited take today's answer; folders it never reached
+    (inside a hidden folder) keep the last one."""
+    try:
+        import vc_gallery_canvas as vis
+        visited = walk["visited"]
+        hand, _shown, _rule = vis._visibility(source)
+        old_seq, old_rule = vis.skipped_dirs(source)
+        parent = lambda d: d.rpartition("/")[0]  # noqa: E731
+        seq = (old_seq - visited) | walk["sequences"]
+        rule = {d for d in old_rule if parent(d) not in visited} | (walk["pruned"] - hand)
+        if (seq, rule) != (old_seq, old_rule):
+            vis.save_skipped_dirs(source, seq, rule)
+    except Exception as e:  # noqa: BLE001
+        print(f"[scan] could not record skipped folders: {e}", file=sys.stderr)
+
+
 def scan(
     source: Path,
     db_path: Path,
@@ -868,8 +1127,16 @@ def scan(
     dry_run: bool = False,
     quiet: bool = True,
     log_path: Path | None = None,
+    should_stop=None,
+    on_progress=None,
 ) -> dict:
-    """Walk the source folder and upsert every media file."""
+    """Walk the source folder and upsert every media file.
+
+    should_stop(): checked before every file; True ends the scan early
+    (a project switch abandons the old project's scan).
+    on_progress(counts): called after every file that was added or updated,
+    so the server can tell the page new cards exist while the scan runs.
+    """
     if not source.exists() or not source.is_dir():
         raise FileNotFoundError(f"source folder not found: {source}")
 
@@ -895,13 +1162,26 @@ def scan(
         counts["pruned_skipped_dirs"] = _prune_skipped_dir_assets(
             conn, source, log_target
         )
+        initial = _begin_index(conn)
         counts["healed_first_seen"] = _heal_inflated_first_seen(conn)
         # Pre-pass: reconcile renames before walking files, so the upsert
         # loop doesn't insert a fresh dupe row for the renamed file.
         if not recurse:  # rename detection only at the top level for now
             counts["renamed"] = _reconcile_renames(conn, source, log_target)
 
-        for media in _iter_media_files(source, recurse):
+        # Never hold the write lock while probing a file. One transaction
+        # around the whole walk held the lock for the full scan (ffprobe on
+        # every file of a large recursive folder, 10+ min), so PATCHes,
+        # the watcher's zombie reap and new connections all failed with
+        # "database is locked" (2026-11-30). Commit the pre-pass, then walk in
+        # autocommit; the lock is then held only per statement. Upserts are
+        # idempotent, so per-statement commits are safe.
+        conn.execute("COMMIT")
+        walk: dict = {}
+        for media in _iter_media_files(source, recurse, walk):
+            if should_stop is not None and should_stop():
+                counts["stopped"] = True
+                break
             try:
                 row, prompt_row = _row_for(media, _pair_sidecar(media))
             except OSError as e:
@@ -914,12 +1194,18 @@ def scan(
                 counts["skipped"] += 1
                 continue
 
-            asset_id, action = _upsert_asset(conn, row)
+            # Autocommit (isolation_level=None): each statement is its own
+            # short write. _upsert_asset runs ffprobe between its SELECT and
+            # its write, so wrapping it in a transaction would hold the lock
+            # through the probe again.
+            asset_id, action = _upsert_asset(conn, row, initial=initial, started=started)
             # has_sidecar flag controls whether _upsert_prompt is allowed to
             # DELETE existing prompts when prompt_row is None. Wrapper-written
             # prompts MUST survive scans of files that have no sidecar.
             _upsert_prompt(conn, asset_id, prompt_row, has_sidecar=bool(row.get("has_sidecar")))
             counts[action] += 1
+            if on_progress is not None and action in ("added", "updated", "renamed"):
+                on_progress(counts)
 
             if action != "unchanged":
                 if not quiet:
@@ -932,6 +1218,16 @@ def scan(
                     source_type=row["source_type"],
                 )
 
+        if recurse and walk.get("visited") is not None:
+            _record_skipped_dirs(source, walk)
+            counts["sequence_dirs"] = len(walk.get("sequences") or ())
+            counts["pruned_hidden_dirs"] = len(walk.get("pruned") or ())
+        if counts.get("stopped"):
+            return counts
+
+        conn.execute("BEGIN")
+        if initial:
+            conn.execute("DELETE FROM gallery_scan_state WHERE key='initial'")
         # Orphan-draft sweep: a draft row points at a real on-disk file that
         # has since vanished (the director moved/deleted the source). Remove
         # the row so the gallery doesn't show a ghost card.
@@ -963,7 +1259,8 @@ def scan(
 
         conn.execute("COMMIT")
     except Exception:
-        conn.execute("ROLLBACK")
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         raise
     finally:
         conn.close()

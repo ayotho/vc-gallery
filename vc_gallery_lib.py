@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -36,8 +37,7 @@ import yaml
 # Folder-local state convention
 # ---------------------------------------------------------------------------
 # Every working folder is self-contained. Hidden state goes in a `.visual_chef`
-# directory inside the folder itself. That way EP7, EP8, EP9 — or any other
-# project — each carry their own DB / thumbs / audit log, no central registry.
+# directory beside the media. Each project carries its own DB, thumbnails and audit log.
 
 STATE_DIRNAME = ".visual_chef"
 DB_FILENAME = "visual_chef.db"
@@ -55,6 +55,39 @@ def db_path_for(folder: str | Path) -> Path:
 
 def log_path_for(folder: str | Path) -> Path:
     return state_dir_for(folder) / LOG_FILENAME
+
+
+# macOS iCloud "Optimise Mac Storage" evicts files under ~/Desktop when the
+# disk is tight. An evicted ("dataless") file exists and stats fine, but a
+# launchd service reading it gets EDEADLK ("Resource deadlock avoided"), so
+# thumbnails and playback fail until the source becomes available.
+SF_DATALESS = 0x40000000
+_ICLOUD_REQUESTED: dict[str, float] = {}
+
+
+def is_dataless(path: str | Path) -> bool:
+    try:
+        return bool(os.stat(path).st_flags & SF_DATALESS)
+    except (OSError, AttributeError):
+        return False
+
+
+def request_icloud_download(path: str | Path) -> bool:
+    """Ask iCloud to bring an evicted file back (non-blocking, at most once a
+    minute per file). Returns True if a request was sent."""
+    import subprocess
+    import time as _time
+    key = str(path)
+    now = _time.time()
+    if now - _ICLOUD_REQUESTED.get(key, 0) < 60:
+        return False
+    _ICLOUD_REQUESTED[key] = now
+    try:
+        subprocess.Popen(["/usr/bin/brctl", "download", key],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except OSError:
+        return False
 
 
 def thumb_dir_for(folder: str | Path) -> Path:
@@ -81,22 +114,124 @@ def load_server_config() -> dict:
 
 def save_server_config(cfg: dict) -> None:
     SERVER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    SERVER_CONFIG_PATH.write_text(
+    # Write-then-rename (2026-12-04, Picks): a reader that caught a half-written
+    # file fell back to the empty default, and its next save wiped pinned_folders.
+    target = SERVER_CONFIG_PATH.resolve()
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(
         json.dumps(cfg, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+    os.replace(tmp, target)
+
+
+# One writer at a time for server.json (folder memory and collections share it).
+_CONFIG_LOCK = threading.RLock()
 
 
 def remember_folder(folder: str | Path) -> dict:
     """Mark `folder` as the current working folder and bump it to the top of recents."""
     p = str(Path(folder).expanduser().resolve())
-    cfg = load_server_config()
-    recents = [r for r in cfg.get("recent_folders", []) if r != p]
-    recents.insert(0, p)
-    cfg["current_folder"] = p
-    cfg["recent_folders"] = recents[:MAX_RECENT]
-    save_server_config(cfg)
+    with _CONFIG_LOCK:
+        cfg = load_server_config()
+        recents = [r for r in cfg.get("recent_folders", []) if r != p]
+        recents.insert(0, p)
+        cfg["current_folder"] = p
+        cfg["recent_folders"] = recents[:MAX_RECENT]
+        save_server_config(cfg)
     return cfg
+
+
+# ---------------------------------------------------------------------------
+# Collections (Picks): a named purpose ("case study") with
+# slots (A, B, C...). The director marks a shot for a slot; the mark is the tag
+# pick:<collection id>:<slot key> on that asset's row in its own folder DB.
+# Names and slots come from server.json only; nothing about one job is coded.
+#   "collections": [{"id": "case-study", "name": "Case study",
+#                    "slots": [{"key": "A", "label": "Opening"}, ...]}],
+#   "active_collection": "case-study"   (or null: the Gallery shows nothing new)
+# ---------------------------------------------------------------------------
+
+COLLECTION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+SLOT_KEY_RE = re.compile(r"^[A-Za-z0-9]{1,8}$")
+PICK_TAG_PREFIX = "pick:"
+
+
+def pick_tag(collection_id: str, slot_key: str) -> str:
+    return f"{PICK_TAG_PREFIX}{collection_id}:{slot_key}"
+
+
+def normalize_collection(raw) -> dict:
+    """Validate one collection; raises ValueError with a plain reason.
+    Slots may be given as [{"key","label"}] or as bare keys ["A", "B"]."""
+    if not isinstance(raw, dict):
+        raise ValueError("collection must be an object")
+    cid = str(raw.get("id") or "").strip()
+    if not COLLECTION_ID_RE.match(cid):
+        raise ValueError("collection id: lowercase letters, digits and dashes, up to 48")
+    name = str(raw.get("name") or "").strip()[:80] or cid
+    slots_raw = raw.get("slots")
+    if not isinstance(slots_raw, list) or not slots_raw:
+        raise ValueError("collection needs at least one slot")
+    if len(slots_raw) > 26:
+        raise ValueError("at most 26 slots")
+    slots, seen = [], set()
+    for s in slots_raw:
+        if isinstance(s, str):
+            s = {"key": s}
+        if not isinstance(s, dict):
+            raise ValueError("each slot is {key, label} or a key string")
+        key = str(s.get("key") or "").strip()
+        if not SLOT_KEY_RE.match(key):
+            raise ValueError(f"slot key {key!r}: letters and digits only, up to 8")
+        if key in seen:
+            raise ValueError(f"slot key {key!r} appears twice")
+        seen.add(key)
+        label = str(s.get("label") or "").strip()[:80] or key
+        slots.append({"key": key, "label": label})
+    return {"id": cid, "name": name, "slots": slots}
+
+
+def load_collections() -> tuple[list[dict], Optional[str]]:
+    """(collections, active id). Bad entries in server.json are skipped, not fatal;
+    an active id that names no collection reads as None."""
+    cfg = load_server_config()
+    cols, ids = [], set()
+    for raw in cfg.get("collections") or []:
+        try:
+            c = normalize_collection(raw)
+        except ValueError:
+            continue
+        if c["id"] not in ids:
+            ids.add(c["id"])
+            cols.append(c)
+    active = cfg.get("active_collection")
+    return cols, (active if active in ids else None)
+
+
+def save_collections(collections: list[dict], active: Optional[str]) -> tuple[list[dict], Optional[str]]:
+    """Write collections + active id into server.json, keeping every other key."""
+    cols = [normalize_collection(c) for c in collections]
+    ids = [c["id"] for c in cols]
+    if len(set(ids)) != len(ids):
+        raise ValueError("two collections share an id")
+    if active is not None and active not in ids:
+        raise ValueError(f"no collection {active!r}")
+    with _CONFIG_LOCK:
+        cfg = load_server_config()
+        cfg["collections"] = cols
+        cfg["active_collection"] = active
+        save_server_config(cfg)
+    return cols, active
+
+
+def update_collections(mutate) -> tuple[list[dict], Optional[str]]:
+    """Read, change and save collections under one lock.
+    `mutate(collections, active)` returns the new (collections, active)."""
+    with _CONFIG_LOCK:
+        cols, active = load_collections()
+        cols, active = mutate(cols, active)
+        return save_collections(cols, active)
 
 
 # ---------------------------------------------------------------------------
@@ -105,7 +240,8 @@ def remember_folder(folder: str | Path) -> dict:
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".tiff", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}
-MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".aif", ".aiff"}
+MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS | AUDIO_EXTS
 
 VALID_STATUSES = {
     "review", "accepted", "hero", "revise", "rejected", "alternate", "legacy",
@@ -240,9 +376,41 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
         PRAGMA synchronous = NORMAL;
         PRAGMA busy_timeout = 5000;
     """)
+    # Schema migrations WRITE (UPDATE first_seen_at, CREATE IF NOT EXISTS),
+    # so they need the write lock. The server opens a fresh connection per
+    # request thread; running migrations on every one made every page
+    # request queue behind a long scan transaction and die with "database
+    # is locked" (gallery hung for 22 h on a large project, 2026-11-30). Migrate once
+    # per DB file per process; later connections are read-safe under WAL.
+    key = _schema_key(p)
+    if key is not None and key in _SCHEMA_DONE:
+        return conn
+    with _SCHEMA_LOCK:
+        if key is not None and key in _SCHEMA_DONE:
+            return conn
+        _apply_schema(conn)
+        key = _schema_key(p)
+        if key is not None:
+            _SCHEMA_DONE.add(key)
+    return conn
+
+
+_SCHEMA_DONE: set[tuple[str, int]] = set()
+_SCHEMA_LOCK = threading.Lock()
+
+
+def _schema_key(p: Path) -> Optional[tuple[str, int]]:
+    """(resolved path, inode): a deleted and recreated DB gets migrated again."""
+    try:
+        return (str(p.resolve()), p.stat().st_ino)
+    except OSError:
+        return None
+
+
+def _apply_schema(conn: sqlite3.Connection) -> None:
     # Column migrations MUST run before SCHEMA_SQL executescript because
     # executescript includes index creation on these columns. Older DBs
-    # (EP8, EP9) were created before these columns existed. If executescript
+    # were created before these columns existed. If executescript
     # runs first and encounters CREATE INDEX ON assets(stack_id) on a table
     # that still lacks that column, it raises OperationalError and the
     # entire connect() call fails — preventing folder switches. Run the
@@ -266,7 +434,6 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
         "UPDATE assets SET first_seen_at = COALESCE(last_updated_at, file_modified_at, strftime('%s','now')) "
         "WHERE first_seen_at IS NULL"
     )
-    return conn
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +613,8 @@ def media_type_for(ext: str) -> Optional[str]:
         return "image"
     if ext in VIDEO_EXTS:
         return "video"
+    if ext in AUDIO_EXTS:
+        return "audio"
     return None
 
 

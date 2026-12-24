@@ -4,7 +4,7 @@
 Binds 127.0.0.1:8770 by default. Never exposed beyond localhost.
 
 Endpoints:
-    GET  /                        → dashboard HTML shell (loads ./EP8 Gallery.html or built-in)
+    GET  /                        → dashboard HTML shell (loads ./visual_chef_gallery.html or built-in)
     GET  /healthz                 → {ok, version, current_folder, asset_count}
     GET  /api/folder              → {current, recent}
     POST /api/folder              → set current working folder, auto-scan, return new state
@@ -20,6 +20,9 @@ Endpoints:
     GET  /thumb/<sha>.jpg         → serve thumbnail (generate if missing)
     GET  /media/<filename>        → serve original media
     GET  /sidecar/<filename>      → serve raw sidecar .md
+    GET|POST /api/collections, GET|POST /api/picks, GET /pick-thumb/<key>/<sha>.jpg
+                                  → Picks across pinned episodes (vc_gallery_picks.py);
+                                     /api/assets also takes pick=1|<slot>, items carry `picks`
 
 Run:
     python3 vc_gallery_serve.py                    # use last folder from config
@@ -48,6 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from collections import OrderedDict
 from typing import Any, Optional
+from functools import lru_cache
 from urllib.parse import parse_qs, unquote, urlparse
 
 _HERE = Path(__file__).resolve().parent
@@ -59,6 +63,15 @@ import vc_gallery_scan as scan_mod  # noqa: E402
 import vc_gallery_thumb as thumb_mod  # noqa: E402
 import vc_gallery_obs as obs_mod  # noqa: E402
 import vc_gallery_library_routes as library_routes  # noqa: E402  (read-only Library overlay)
+import vc_gallery_canvas as canvas_routes  # noqa: E402  (Canvas: free board of assets, notes, prompt drafts)
+# Companion routes can be installed beside a standalone Gallery checkout.
+# Fail visibly if a present adapter has missing dependencies.
+studio_routes = content_routes = None
+if (_HERE / "vc_gallery_studio_routes.py").is_file():
+    import vc_gallery_studio_routes as studio_routes
+if (_HERE / "vc_gallery_content_routes.py").is_file():
+    import vc_gallery_content_routes as content_routes
+import vc_gallery_picks as picks_routes  # noqa: E402  (Picks: shots chosen for a named collection, across episodes)
 from jsonl_append import append_jsonl  # noqa: E402
 
 # Wrapper path used by draft.fire endpoint
@@ -100,7 +113,7 @@ class State:
         # the primary into (2026-06-13 EP1-flip incident).
         self.remember = True
         self.last_change_at: float = time.time()
-        self._known_files: set = set()
+        self._known_files: dict = {}
         # Live fire registry — keyed by pid → metadata about a wrapper subprocess
         # the server kicked off via _fire_draft. The HTTP /api/fires endpoint
         # checks proc.poll() against each entry to decide running/completed/failed.
@@ -116,6 +129,14 @@ class State:
             "folder": None,  # invalidate on folder switch
         }
         self._selection_lock = threading.Lock()
+        # Background scan.
+        # A project switch serves the saved index at once; the scan runs on
+        # its own thread. A new switch bumps _scan_gen, which tells the old
+        # scan to stop at its next file.
+        self._scan_lock = threading.Lock()
+        self._scan_gen = 0
+        self._scan_thread: Optional[threading.Thread] = None
+        self.scan_status: dict = {"running": False}
 
     def register_fire(self, pid: int, info: dict) -> None:
         with self._fires_lock:
@@ -336,12 +357,10 @@ class State:
             return None
         tl = self._conn_local
         if getattr(tl, "conn", None) is None or getattr(tl, "gen", -1) != self._conn_gen:
-            old = getattr(tl, "conn", None)
-            if old is not None:
-                try:
-                    old.close()
-                except sqlite3.Error:
-                    pass
+            # Don't close the old handle here: a request that began before a
+            # project switch may still be reading from it in this thread
+            # ("Cannot operate on a closed database"). Dropping the reference
+            # closes it once that request lets go.
             tl.conn = lib.connect(self.db_path)
             tl.gen = self._conn_gen
         return tl.conn
@@ -454,7 +473,7 @@ class State:
             self.thumb_dir = lib.thumb_dir_for(folder)
             self.thumb_dir.mkdir(parents=True, exist_ok=True)
             self._conn = lib.connect(self.db_path)
-            self._known_files = set()  # reset so watcher reinitializes for new folder
+            self._known_files = {}  # reset so watcher reinitializes for new folder
             if self.remember:
                 lib.remember_folder(folder)
         # Selection slot belongs to a specific folder — wipe on swap.
@@ -479,9 +498,94 @@ class State:
         # gallery shows one row per logical asset.
         self._migrate_draft_pairs_on_boot()
         if run_scan:
-            self.rescan()
+            self.start_scan("folder-switch")
+        else:
+            self.stop_scan()
         self.mark_changed()
         return self.folder_info()
+
+    def stop_scan(self) -> None:
+        """Tell any running scan to stop at its next file."""
+        with self._scan_lock:
+            self._scan_gen += 1
+
+    def start_scan(self, reason: str = "") -> threading.Thread:
+        """Scan the current folder on a background thread and return at once.
+
+        Any earlier scan is told to stop; the new one waits for it to finish
+        before it starts, so two scans never write the same rows at once.
+        While it runs, every added or updated card moves last_change_at (at
+        most once a second), which is what makes the page pull new cards.
+        """
+        with self._scan_lock:
+            self._scan_gen += 1
+            gen = self._scan_gen
+            prev = self._scan_thread
+            folder, db_path = self.folder, self.db_path
+            self.scan_status = {"running": True, "reason": reason, "folder": str(folder),
+                                "started_at": time.time(), "added": 0, "updated": 0}
+            t = threading.Thread(target=self._scan_worker, args=(gen, folder, db_path, prev),
+                                 name=f"scan-{gen}", daemon=True)
+            self._scan_thread = t
+        t.start()
+        return t
+
+    def wait_for_scan(self, timeout: Optional[float] = None) -> None:
+        t = self._scan_thread
+        if t is not None:
+            t.join(timeout)
+
+    def _scan_worker(self, gen: int, folder: Path, db_path: Path, prev) -> None:
+        if prev is not None and prev.is_alive():
+            prev.join()
+        stop = lambda: self._scan_gen != gen  # noqa: E731
+        if folder is None or db_path is None or stop():
+            return
+        last_ping = [0.0]
+
+        def progress(counts: dict) -> None:
+            if stop():
+                return
+            self.scan_status.update(added=counts.get("added", 0), updated=counts.get("updated", 0))
+            now = time.time()
+            if now - last_ping[0] >= 1.0:
+                last_ping[0] = now
+                self.mark_changed()
+
+        counts: dict = {}
+        try:
+            # The working folders sit on the iCloud Desktop, where a sync can
+            # briefly refuse the database lock. Unchanged files cost nothing,
+            # so a scan that hit "database is locked" simply runs again.
+            for attempt in range(4):
+                try:
+                    counts = scan_mod.scan(folder, db_path, quiet=True, recurse=True,
+                                           should_stop=stop, on_progress=progress)
+                    break
+                except sqlite3.OperationalError as e:
+                    if "locked" not in str(e) or attempt == 3 or stop():
+                        raise
+                    print(f"[scan] {folder}: {e}; retrying", file=sys.stderr)
+                    time.sleep(2 * (attempt + 1))
+            if not stop() and not counts.get("stopped"):
+                backfilled = self._backfill_shot_ids()
+                if backfilled:
+                    counts["shot_ids_backfilled"] = backfilled
+                stacked = self._auto_stack_variants()
+                if stacked:
+                    counts["variants_stacked"] = stacked
+                # A finished fire's file can arrive as a new row beside its
+                # "Cooking..." draft; merge the pair (idempotent).
+                self._migrate_draft_pairs_on_boot()
+        except Exception as e:  # noqa: BLE001
+            counts = {"error": str(e)}
+            print(f"[scan] {folder}: {e}", file=sys.stderr)
+        finally:
+            self.close_thread_connection()
+            if not stop():
+                self.scan_status = {"running": False, "folder": str(folder),
+                                    "finished_at": time.time(), **counts}
+                self.mark_changed()
 
     def _migrate_draft_pairs_on_boot(self) -> None:
         """Merge any pre-fix 2-row pairs: (draft-path ghost) + (real asset).
@@ -580,25 +684,15 @@ class State:
             print(f"[boot-migrate] merged {merged} pre-fix draft→fire pairs", file=sys.stderr)
 
     def rescan(self) -> dict:
+        """Scan now and wait for the result (POST /api/rescan, the Rescan
+        button). Runs through the same background worker, so it never races a
+        scan a project switch started."""
         if self.folder is None or self.db_path is None:
             return {"error": "no folder"}
-        # Close shared conn during scan to avoid lock contention
-        with self._lock:
-            if self._conn is not None:
-                self._conn.close()
-                self._conn = None
-        counts = scan_mod.scan(self.folder, self.db_path, quiet=True, recurse=True)
-        with self._lock:
-            self._conn = lib.connect(self.db_path)
-        # Backfill shot_ids from filenames for any rows still missing them
-        backfilled = self._backfill_shot_ids()
-        if backfilled:
-            counts["shot_ids_backfilled"] = backfilled
-        # Auto-stack variants and propagate metadata from v1
-        stacked = self._auto_stack_variants()
-        if stacked:
-            counts["variants_stacked"] = stacked
-        return counts
+        self.start_scan("rescan").join()
+        status = dict(self.scan_status)
+        status.pop("running", None)
+        return status
 
     def _backfill_shot_ids(self) -> int:
         """Fill in shot_id from filename regex for rows that have NULL shot_id.
@@ -613,9 +707,10 @@ class State:
         ).fetchall()
         if not rows:
             return 0
+        pats = scan_mod.shot_patterns(self.folder) if self.folder else []
         batch = []
         for r in rows:
-            shot = scan_mod.extract_shot_id(r["filename"])
+            shot = scan_mod.extract_shot_id(r["filename"], pats)
             if shot:
                 batch.append((shot, r["id"]))
         if batch:
@@ -698,10 +793,14 @@ class State:
         cfg = lib.load_server_config()
         return {
             "current": str(self.folder) if self.folder else None,
+            "studio": studio_routes is not None,
             "recent": cfg.get("recent_folders", []),
+            # Pinned productions: [{"name","path"}] in server.json, shown above Recent.
+            "pinned": cfg.get("pinned_folders", []),
             "db_path": str(self.db_path) if self.db_path else None,
             "asset_count": self.asset_count(),
             "last_change_at": self.last_change_at,
+            "scan": dict(self.scan_status),
         }
 
     def mark_changed(self) -> None:
@@ -746,19 +845,6 @@ class FolderWatcher:
         folder = self.state.folder
         if folder is None or not folder.exists():
             return
-        # Cheap iterdir — ~3ms for 2000 files
-        current: set[str] = set()
-        for p in folder.iterdir():
-            if p.is_file() and p.suffix.lower() in lib.MEDIA_EXTS:
-                current.add(p.name)
-
-        known = self.state._known_files
-        if not known:
-            self.state._known_files = current
-            return
-
-        added = current - known
-        removed = known - current
 
         # Concern #1 (PR #36 self-review) — sweep zombie firing rows on each
         # tick. The query is index-scanned (idx_assets_status) and returns
@@ -771,30 +857,31 @@ class FolderWatcher:
         except Exception as e:  # noqa: BLE001
             print(f"[watcher] zombie reap failed: {e}", file=sys.stderr)
 
-        if not (added or removed):
+        # Whole-project check (#228, 2 Dec 2026). The old check listed only
+        # the top folder, so a take saved in a subfolder waited for the next
+        # switch or rescan. This fingerprints every file the scan would read
+        # (~10 ms on a large project) and starts a background scan when anything is new,
+        # gone, or still growing.
+        # While a scan runs, keep the old fingerprint: the change is then
+        # still seen on the first tick after it finishes, so nothing that
+        # lands mid-scan is missed and a busy render can't restart the scan
+        # every 3 s.
+        if self.state.scan_status.get("running"):
             return
-
-        # Something changed → incremental scan adds new rows, leaves rest alone
-        try:
-            scan_mod.scan(folder, self.state.db_path, quiet=True, recurse=True)
-        except Exception as e:  # noqa: BLE001
-            print(f"[watcher] scan failed: {e}", file=sys.stderr)
+        sig = scan_mod.change_signature(folder)
+        known = self.state._known_files
+        self.state._known_files = sig
+        if not known or known.get("__folder__") != str(folder):
+            sig["__folder__"] = str(folder)
             return
-        # When a fire completes, the wrapper writes the rendered file to the
-        # gallery path. The scanner picks it up as a NEW asset row alongside
-        # the existing firing-status ghost row at `.drafts/<name>.draft.json`.
-        # Without this merge, the director sees the rendered card AND the
-        # stuck "Cooking..." placeholder until the next server restart. The
-        # boot-time migration heals this; running it after each scan tick
-        # heals it in-session too. Idempotent — only fires when both rows
-        # exist for the same filename.
-        try:
-            self.state._migrate_draft_pairs_on_boot()
-        except Exception as e:  # noqa: BLE001
-            print(f"[watcher] draft-pair merge failed: {e}", file=sys.stderr)
-        self.state._known_files = current
-        self.state.mark_changed()
-        sys.stderr.write(f"[watcher] +{len(added)} −{len(removed)}\n")
+        sig["__folder__"] = str(folder)
+        if sig == known:
+            return
+        added = len(set(sig) - set(known))
+        removed = len(set(known) - set(sig))
+        changed = sum(1 for k in sig if k in known and sig[k] != known[k])
+        self.state.start_scan("watcher")
+        sys.stderr.write(f"[watcher] +{added} -{removed} ~{changed}\n")
 
 
 WATCHER = FolderWatcher(STATE)
@@ -875,6 +962,8 @@ def _row_to_asset(row: sqlite3.Row, thumb_dir: Path) -> dict:
         # (BACKLOG #11). Falls through to jobs.source_url if absent there.
         "hf_url": _extract_hf_url(row["notes"]),
     }
+    # Picks: slot keys this asset holds in the active collection (tags pick:<collection>:<slot>).
+    asset["picks"] = picks_routes.asset_picks(asset["tags"])
 
     # Issue #26: surface draft.payload on list responses too so card render
     # can preview the prompt instead of showing a black thumbnail. Drafts have
@@ -940,100 +1029,150 @@ _ASPECT_BUCKET_SQL = (
 )
 
 
+# Cache derived labels by their immutable inputs, never by database row id.
+# SQLite connections are thread-local, the rule signature changes with overrides.
+
+
+@lru_cache(maxsize=4)
+def _classification_cache(folder, signature):
+    rules = canvas_routes.stage_rules(folder)
+
+    @lru_cache(maxsize=32000)
+    def classify(path, media):
+        return canvas_routes.classify_asset(folder, path, media, rules)
+    return classify
+
+
+def _install_classifiers(conn):
+    folder = STATE.folder
+    rules = canvas_routes.stage_rules(folder)
+    classify = _classification_cache(folder, rules["sig"])
+    for i, axis in enumerate(("stage", "craft")):
+        conn.create_function("vc_" + axis, 2, lambda path, media, index=i: classify(path, media)[index],
+                             deterministic=True)
+    return rules
+
+
 def _build_where_no_prompt(params: dict) -> tuple[str, list[Any]]:
-    """Like _build_where but skips prompt/q filters and uses 'a.' prefix only.
-    Used when we know there's no JOIN on prompts — avoids ambiguous column refs."""
-    clauses: list[str] = []
-    values: list[Any] = []
-    for key in VALID_FILTERS:
-        if key in params and params[key]:
-            v = params[key][0] if isinstance(params[key], list) else params[key]
-            if v == "" or v == "all":
+    return _build_where(params, include_prompt=False)
+
+
+def _build_where(params: dict, *, include_prompt=True) -> tuple[str, list[Any]]:
+    """Union values within a facet, intersect facets. Only fixed column names enter SQL."""
+    clauses, values = [], []
+
+    def selected(key):
+        v = params.get(key, [])
+        return [x for x in (v if isinstance(v, list) else [v]) if x not in (None, "") and (key == "q" or x != "all")]
+
+    axes = {key: "a." + key for key in sorted(VALID_FILTERS)}
+    axes.update(aspect=f"({_ASPECT_BUCKET_SQL})", stage="vc_stage(a.file_path,a.media_type)",
+                craft="vc_craft(a.file_path,a.media_type)")
+    for key, column in axes.items():
+        opts = selected(key)
+        if key == "aspect":
+            opts = [x for x in opts if x in ("16:9", "9:16", "1:1", "other")]
+        if opts:
+            test = "= ?" if len(opts) == 1 else "IN (" + ",".join("?" * len(opts)) + ")"
+            clauses.append(f"{column} {test}")
+            values.extend(opts)
+    if include_prompt and selected("has_prompt"):
+        prompt = selected("has_prompt")[0]
+        if prompt in ("1", "true", "yes"):
+            clauses.append("length(p.prompt_text) > 0")
+        elif prompt in ("0", "false", "no"):
+            clauses.append("COALESCE(length(p.prompt_text), 0) = 0")
+    if include_prompt and selected("q"):
+        clauses.append("(a.filename LIKE ? OR a.shot_id LIKE ? OR a.notes LIKE ? "
+                       "OR a.scene LIKE ? OR p.prompt_text LIKE ?)")
+        values.extend([f"%{selected('q')[0]}%"] * 5)
+    for key, col in (("updated_after", "last_updated_at"), ("seen_after", "first_seen_at")):
+        if selected(key):
+            try:
+                stamp = float(selected(key)[0])
+            except (ValueError, TypeError):
                 continue
-            clauses.append(f"a.{key} = ?")
-            values.append(v)
-    if params.get("updated_after"):
-        v = params["updated_after"][0] if isinstance(params["updated_after"], list) else params["updated_after"]
-        try:
-            clauses.append("a.last_updated_at >= ?")
-            values.append(float(v))
-        except (ValueError, TypeError):
-            pass
-    if params.get("seen_after"):
-        v = params["seen_after"][0] if isinstance(params["seen_after"], list) else params["seen_after"]
-        try:
-            clauses.append("a.first_seen_at >= ?")
-            values.append(float(v))
-        except (ValueError, TypeError):
-            pass
-    if params.get("aspect"):
-        v = params["aspect"][0] if isinstance(params["aspect"], list) else params["aspect"]
-        if v in ("16:9", "9:16", "1:1", "other"):
-            clauses.append(f"({_ASPECT_BUCKET_SQL}) = ?")
-            values.append(v)
-    if not clauses:
-        return "", values
-    return " WHERE " + " AND ".join(clauses), values
+            clauses.append(f"a.{col} >= ?")
+            values.append(stamp)
+    pick, args = picks_routes.where_clause(params)
+    if pick:
+        clauses.append(pick)
+        values.extend(args)
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), values
 
 
-def _build_where(params: dict) -> tuple[str, list[Any]]:
-    clauses: list[str] = []
-    values: list[Any] = []
+_LIBRARY_DIRS_CACHE: dict = {}
 
-    for key in VALID_FILTERS:
-        if key in params and params[key]:
-            v = params[key][0] if isinstance(params[key], list) else params[key]
-            if v == "" or v == "all":
-                continue
-            clauses.append(f"a.{key} = ?")
-            values.append(v)
 
-    if params.get("has_prompt"):
-        v = params["has_prompt"][0] if isinstance(params["has_prompt"], list) else params["has_prompt"]
-        if v in ("1", "true", "yes"):
-            clauses.append("p.prompt_text IS NOT NULL AND length(p.prompt_text) > 0")
-        elif v in ("0", "false", "no"):
-            clauses.append("(p.prompt_text IS NULL OR length(p.prompt_text) = 0)")
+def _library_dirs() -> set:
+    """Every folder (relative) that holds an asset, with its parents.
 
-    if params.get("q"):
-        q = params["q"][0] if isinstance(params["q"], list) else params["q"]
-        like = f"%{q}%"
-        clauses.append(
-            "(a.filename LIKE ? OR a.shot_id LIKE ? OR a.notes LIKE ? "
-            "OR a.scene LIKE ? OR p.prompt_text LIKE ?)"
-        )
-        values.extend([like, like, like, like, like])
+    Cached until the set of files changes (#228, 2 Dec 2026): A large project has 11k
+    rows, building this took ~0.5 s, and the filter counts asked for it once
+    per filter, so a segment link sat on "Loading…" for 5-8 s. The key moves
+    when a file is added, removed or renamed (rename stamps last_updated_at);
+    a 30 s ceiling catches anything else.
+    """
+    if STATE.folder is None:
+        return set()
+    conn = STATE.conn()
+    try:
+        stamp = tuple(conn.execute(
+            "SELECT count(*), max(rowid), max(last_updated_at) FROM assets").fetchone())
+    except sqlite3.OperationalError:  # minimal tables (tests) have no last_updated_at
+        stamp = tuple(conn.execute("SELECT count(*), max(rowid) FROM assets").fetchone())
+    key = (str(STATE.folder),) + stamp
+    hit = _LIBRARY_DIRS_CACHE.get("v")
+    if hit and hit[0] == key and time.time() - hit[1] < 30:
+        return set(hit[2])
+    root = str(STATE.folder).rstrip(os.sep) + os.sep
+    folders = set()
+    for (fp,) in conn.execute("SELECT DISTINCT file_path FROM assets"):
+        if not fp.startswith(root):
+            continue
+        parent = os.path.dirname(fp[len(root):]).replace(os.sep, "/")
+        while parent and parent not in folders:
+            folders.add(parent)
+            parent = parent.rpartition("/")[0]
+    _LIBRARY_DIRS_CACHE["v"] = (key, time.time(), frozenset(folders))
+    return folders
 
-    if params.get("updated_after"):
-        v = params["updated_after"][0] if isinstance(params["updated_after"], list) else params["updated_after"]
-        try:
-            clauses.append("a.last_updated_at >= ?")
-            values.append(float(v))
-        except (ValueError, TypeError):
-            pass
-    if params.get("seen_after"):
-        v = params["seen_after"][0] if isinstance(params["seen_after"], list) else params["seen_after"]
-        try:
-            clauses.append("a.first_seen_at >= ?")
-            values.append(float(v))
-        except (ValueError, TypeError):
-            pass
-    if params.get("aspect"):
-        v = params["aspect"][0] if isinstance(params["aspect"], list) else params["aspect"]
-        if v in ("16:9", "9:16", "1:1", "other"):
-            clauses.append(f"({_ASPECT_BUCKET_SQL}) = ?")
-            values.append(v)
-    if not clauses:
-        return "", values
-    return " WHERE " + " AND ".join(clauses), values
+
+def _visibility_state() -> tuple:
+    """(hidden by hand, shown by hand) from the project's folder_visibility.json."""
+    target = STATE.folder / ".vc_meta" / "folder_visibility.json" if STATE.folder else None
+    try:
+        data = json.loads(target.read_text()) if target and target.exists() else {}
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {"hidden": data}
+    return list(data.get("hidden") or []), list(data.get("shown") or [])
+
+
+def _hidden_folders(folders=None) -> list:
+    """Hidden by hand, plus folders the project's hide rule matches (render frames by default)."""
+    if STATE.folder is None:
+        return []
+    hand, _ = _visibility_state()
+    auto = canvas_routes.auto_hidden(STATE.folder, _library_dirs() if folders is None else folders)
+    return sorted(set(hand) | auto)
 
 
 def _visibility_filter(params: dict, where: str = "", values=None):
     values = list(values or [])
     if (params.get("show_hidden") or [""])[0] in ("1", "true"):
         return where, values
-    target = STATE.folder / ".vc_meta" / "folder_visibility.json" if STATE.folder else None
-    hidden = json.loads(target.read_text()).get("hidden", []) if target and target.exists() else []
+    hidden = _hidden_folders()
+    if len(hidden) > 6:
+        # One prefix check per distinct directory rather than N SQL substrings
+        # per file per facet. A hidden directory covers all its descendants.
+        prefixes = tuple(str(STATE.folder / name).rstrip("/") + "/" for name in hidden)
+        @lru_cache(maxsize=8192)
+        def included(parent):
+            return not parent.startswith(prefixes)
+        STATE.conn().create_function("vc_visible", 1,
+            lambda path: included(path.rpartition("/")[0] + "/"), deterministic=True)
+        return where + (" AND " if where else " WHERE ") + "vc_visible(a.file_path)", values
     for folder in hidden:
         prefix = str(STATE.folder / folder).rstrip("/") + "/"
         where += (" AND " if where else " WHERE ") + "substr(a.file_path, 1, ?) != ?"
@@ -1045,18 +1184,9 @@ def _folder_visibility() -> dict:
     """Project-owned visibility; folder paths are relative to the library root."""
     if STATE.folder is None:
         return {"hidden": [], "folders": []}
-    target = STATE.folder / ".vc_meta" / "folder_visibility.json"
-    hidden = json.loads(target.read_text()).get("hidden", []) if target.exists() else []
-    folders = set(hidden)
-    for row in STATE.conn().execute("SELECT DISTINCT file_path FROM assets"):
-        try:
-            parent = Path(row[0]).relative_to(STATE.folder).parent
-        except ValueError:
-            continue
-        while parent != Path("."):
-            folders.add(parent.as_posix())
-            parent = parent.parent
-    return {"hidden": hidden, "folders": sorted(folders)}
+    folders = _library_dirs()
+    hidden = _hidden_folders(folders)
+    return {"hidden": hidden, "folders": sorted(folders | set(hidden))}
 
 
 def _set_folder_visibility(payload: dict) -> dict:
@@ -1073,19 +1203,28 @@ def _set_folder_visibility(payload: dict) -> dict:
     folder = rel.as_posix()
     if folder not in info["folders"]:
         raise ValueError("folder not in this library")
-    selected = set(info["hidden"])
-    selected.add(folder) if hidden else selected.discard(folder)
+    hand, shown = (set(x) for x in _visibility_state())
+    # "shown" is how the director overrules the hide rule for one folder
+    (hand.add(folder), shown.discard(folder)) if hidden else (hand.discard(folder), shown.add(folder))
     target = STATE.folder / ".vc_meta" / "folder_visibility.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(".tmp")
-    temp.write_text(json.dumps({"hidden": sorted(selected)}, indent=2))
+    temp.write_text(json.dumps({"hidden": sorted(hand), "shown": sorted(shown)}, indent=2))
     temp.replace(target)
+    if not hidden:
+        # Hidden folders are not scanned, so a folder the director brings
+        # back may hold files the index has never seen.
+        start = getattr(STATE, "start_scan", None)
+        if start is not None:
+            start("folder-shown")
     return _folder_visibility()
 
 
 def _list_assets(params: dict) -> dict:
     conn = STATE.conn()
 
+    if params.get("stage") or params.get("craft"):
+        _install_classifiers(conn)
     limit = int((params.get("limit") or [200])[0])
     offset = int((params.get("offset") or [0])[0])
     limit = max(1, min(limit, 2000))
@@ -1109,9 +1248,13 @@ def _list_assets(params: dict) -> dict:
 
     # Explicit project folder visibility, applied before counts and pagination.
     # Direct asset/media reads remain available; Show hidden bypasses this filter.
-    old_where = where
-    where, values = _visibility_filter(params, where, values)
-    base_sql += where[len(old_where):]
+    visibility, vis_args = _visibility_filter(params)
+    if visibility:
+        # Exclude hidden frame directories before running the stage classifier.
+        base_sql = base_sql[:-len(where)] if where else base_sql
+        where = visibility + (where.replace(" WHERE ", " AND ", 1) if where else "")
+        values = vis_args + values
+        base_sql += where
 
     # Legacy explicit API flag; the UI no longer guesses which folders to hide.
     if (params.get("hide_render_frames") or [""])[0] in ("1", "true"):
@@ -1130,28 +1273,21 @@ def _list_assets(params: dict) -> dict:
     # interpolated after "SELECT ... ").
     cte_prefix = ""
     if latest_only:
-        # Pick the newest asset per shot_id (by first_seen_at), plus all
-        # assets without a shot_id (they can't be deduplicated).
+        # Rank only visible, matching versions in the same segment and craft.
+        _install_classifiers(conn)
         cte_prefix = (
-            "WITH latest AS ("
-            "  SELECT id FROM assets"
-            "  WHERE (shot_id IS NULL OR shot_id = '')"
-            "  UNION ALL"
-            "  SELECT id FROM ("
-            "    SELECT id, ROW_NUMBER() OVER (PARTITION BY shot_id ORDER BY first_seen_at DESC) rn"
-            "    FROM assets WHERE shot_id IS NOT NULL AND shot_id != ''"
-            "  ) WHERE rn = 1"
-            ") "
+            "WITH ranked AS (SELECT a.id, a.shot_id, ROW_NUMBER() OVER ("
+            "PARTITION BY COALESCE(a.scene,''), a.shot_id, vc_stage(a.file_path,a.media_type), "
+            "vc_craft(a.file_path,a.media_type) ORDER BY "
+            "MAX(COALESCE(a.file_modified_at,0), COALESCE(a.first_seen_at,0)) DESC, "
+            f"a.file_modified_at DESC, a.id DESC) rn {base_sql}) "
         )
-        # Inject the CTE filter into the WHERE clause
-        latest_filter = " AND a.id IN (SELECT id FROM latest)"
-        if where:
-            base_sql = base_sql + latest_filter
-        else:
-            if need_prompt_join:
-                base_sql = "FROM assets a LEFT JOIN prompts p ON p.asset_id = a.id WHERE a.id IN (SELECT id FROM latest)"
-            else:
-                base_sql = "FROM assets a WHERE a.id IN (SELECT id FROM latest)"
+        base_sql = ("FROM assets a JOIN ranked r ON r.id=a.id "
+                    "WHERE r.rn=1 OR r.shot_id IS NULL OR r.shot_id=''")
+
+    if (params.get("ids_only") or [""])[0] == "1":
+        # Canvas intersects each stack with this same query, including prompt search.
+        return {"ids": [row[0] for row in conn.execute(f"{cte_prefix}SELECT a.id {base_sql}", values)]}
 
     total = conn.execute(f"{cte_prefix}SELECT count(*) {base_sql}", values).fetchone()[0]
 
@@ -1173,11 +1309,13 @@ def _list_assets(params: dict) -> dict:
     #     first_seen values. first_seen still wins for preserved-mtime copies.
     _recent = (
         "CASE WHEN COALESCE(a.file_modified_at, 0) > COALESCE(a.first_seen_at, 0) "
-        "THEN a.file_modified_at ELSE a.first_seen_at END DESC"
+        "THEN a.file_modified_at ELSE a.first_seen_at END DESC, "
+        "COALESCE(a.file_modified_at, 0) DESC, a.id DESC"
     )
     _oldest = (
         "CASE WHEN COALESCE(a.file_modified_at, 0) > COALESCE(a.first_seen_at, 0) "
-        "THEN a.file_modified_at ELSE a.first_seen_at END ASC"
+        "THEN a.file_modified_at ELSE a.first_seen_at END ASC, "
+        "COALESCE(a.file_modified_at, 0) ASC, a.id ASC"
     )
     order = {
         "recent": _recent,
@@ -1195,37 +1333,56 @@ def _list_assets(params: dict) -> dict:
     }.get(sort, _recent)
 
     rows = conn.execute(
-        f"{cte_prefix}SELECT a.* {base_sql} ORDER BY {order} LIMIT ? OFFSET ?",
+        f"{cte_prefix}SELECT a.* {base_sql} ORDER BY {order}, a.id LIMIT ? OFFSET ?",
         values + [limit, offset],
     ).fetchall()
 
     items = [_row_to_asset(r, STATE.thumb_dir) for r in rows]
+
+    # shot_mates=1 (the grid's "Stack versions"): a stack is every version of the shot, not only the ones that
+    # happened to land on this page. Return the page's shots' other files (same filters) beside the page.
+    mates: list = []
+    if (params.get("shot_mates") or [""])[0] in ("1", "true") and not latest_only:
+        sids = sorted({i["shot_id"] for i in items if i.get("shot_id")})
+        have = {i["id"] for i in items}
+        for n in range(0, len(sids), 400):
+            chunk = sids[n:n + 400]
+            more = conn.execute(
+                f"SELECT a.* {base_sql}{' AND ' if ' WHERE ' in base_sql else ' WHERE '}a.shot_id IN ({','.join('?' * len(chunk))}) LIMIT 5000",
+                values + chunk,
+            ).fetchall()
+            mates += [_row_to_asset(r, STATE.thumb_dir) for r in more if r["id"] not in have]
+
+    rules = canvas_routes.stage_rules(STATE.folder)
+    classify = _classification_cache(STATE.folder, rules["sig"])
+    for item in items + mates:
+        item["stage"], item["craft"] = classify(item["file_path"], item["media_type"])
 
     # group_by=shot: post-process into shot groups for the "Shots" view.
     # Each group has a shot_id, a "cover" asset (hero > accepted > latest),
     # the count of versions, and the full list of member assets.
     group_by = (params.get("group_by") or [""])[0]
     if group_by == "shot":
-        groups: OrderedDict[str, list] = OrderedDict()
+        groups: OrderedDict[tuple, list] = OrderedDict()
         ungrouped: list = []
         for item in items:
             sid = item.get("shot_id") or ""
             if sid:
-                groups.setdefault(sid, []).append(item)
+                groups.setdefault((sid, item["scene"] or "", item["stage"], item["craft"]), []).append(item)
             else:
                 ungrouped.append(item)
 
         STATUS_RANK = {"hero": 0, "accepted": 1, "alternate": 2, "review": 3}
         shot_groups = []
-        for sid, members in groups.items():
+        for (sid, scene, stage, craft), members in groups.items():
             # Pick cover: hero > accepted > latest by first_seen_at
             cover = min(members, key=lambda m: (
                 STATUS_RANK.get(m["status"], 9),
-                -(m.get("first_seen_at") or 0),
+                -max(m.get("first_seen_at") or 0, m.get("file_modified_at") or 0), -m["id"],
             ))
             shot_groups.append({
                 "shot_id": sid,
-                "scene": cover.get("scene") or "",
+                "scene": scene, "stage": stage, "craft": craft,
                 "cover": cover,
                 "count": len(members),
                 "members": members,
@@ -1236,7 +1393,7 @@ def _list_assets(params: dict) -> dict:
             "ungrouped": ungrouped,
         }
 
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+    return {"items": items, "mates": mates, "total": total, "limit": limit, "offset": offset}
 
 
 def _compare_assets(params: dict) -> dict:
@@ -1268,99 +1425,40 @@ def _compare_assets(params: dict) -> dict:
 
 
 def _facet_counts(params: dict | None = None) -> dict:
-    """Return counts by status / source_type / media_type for filter chips.
-
-    Patch 2026-05-14: added `scene` and `shot_id` facets so the sidebar can
-    offer per-scene/per-shot filtering (VC-C: video reviewers can't group by
-    scene without this). `shot_id` cap at 200 distinct values to keep response
-    small on big galleries.
-
-    Patch 2026-05-15 (cross-filter facets): facet counts now respect the
-    currently active filter set. Each facet's count uses ALL active filters
-    EXCEPT its own axis — standard faceted-search behaviour.
-
-    Patch 2026-05-17 (speed): When NO filters are active, skip the per-axis
-    exclusion dance and run a single aggregate query. This covers the common
-    page-load case (no filters yet) and cuts 7 queries down to 1.
-    When filters ARE active, skip the LEFT JOIN on prompts unless a prompt
-    filter is actually in use — the join is the expensive part.
-    """
-    conn = STATE.conn()
+    """Cross-filter counts omit just their own axis. Respect picks and folder visibility."""
     params = params or {}
-    out: dict[str, dict[str, int]] = {}
-
-    # Fast path: no active filters → one pass over assets table, no join needed
-    active_filters = {k: v for k, v in params.items()
-                      if k in VALID_FILTERS and v and v != "all"
-                      and not (isinstance(v, list) and (not v or v[0] in ("", "all")))}
-    has_prompt_filter = bool(params.get("has_prompt") or params.get("q"))
-
-    facet_cols = ("status", "source_type", "media_type", "model", "workflow", "scene")
-
-    if not active_filters and not has_prompt_filter and not _visibility_filter(params)[0]:
-        # Single query: group by each facet in one pass (no WHERE, no JOIN)
-        for col in facet_cols:
-            sql = (
-                f"SELECT {col}, count(*) c FROM assets "
-                f"WHERE {col} IS NOT NULL AND {col} != '' "
-                f"GROUP BY {col} ORDER BY c DESC"
-            )
-            out[col] = {r[col]: r["c"] for r in conn.execute(sql)}
-        # aspect (#62) — bucketed from width/height, alias `a` to match the CASE
-        sql = (
-            f"SELECT ({_ASPECT_BUCKET_SQL}) k, count(*) c FROM assets a "
-            "GROUP BY k HAVING k IS NOT NULL ORDER BY c DESC"
-        )
-        out["aspect"] = {r["k"]: r["c"] for r in conn.execute(sql)}
-        # shot_id
-        sql = (
-            "SELECT shot_id, count(*) c FROM assets "
-            "WHERE shot_id IS NOT NULL AND shot_id != '' "
-            "GROUP BY shot_id ORDER BY c DESC LIMIT 200"
-        )
-        out["shot_id"] = {r["shot_id"]: r["c"] for r in conn.execute(sql)}
-        return out
-
-    # Filtered path: per-axis exclusion (cross-filter), but only JOIN prompts
-    # if has_prompt or q filter is active.
-    need_join = has_prompt_filter
-    join_clause = "FROM assets a LEFT JOIN prompts p ON p.asset_id = a.id " if need_join else "FROM assets a "
-
-    for col in facet_cols:
-        scoped_params = {k: v for k, v in params.items() if k != col}
-        where, values = _build_where(scoped_params) if need_join else _build_where_no_prompt(scoped_params)
-        where, values = _visibility_filter(params, where, values)
-        sql = (
-            f"SELECT a.{col}, count(*) c "
-            f"{join_clause}"
-            f"{where}{' AND' if where else ' WHERE'} a.{col} IS NOT NULL AND a.{col} != '' "
-            f"GROUP BY a.{col} ORDER BY c DESC"
-        )
-        out[col] = {r[col]: r["c"] for r in conn.execute(sql, values)}
-
-    # aspect facet (#62) — cross-filtered like the rest, excluding itself
-    scoped_params = {k: v for k, v in params.items() if k != "aspect"}
-    where, values = _build_where(scoped_params) if need_join else _build_where_no_prompt(scoped_params)
-    where, values = _visibility_filter(params, where, values)
-    sql = (
-        f"SELECT ({_ASPECT_BUCKET_SQL}) k, count(*) c "
-        f"{join_clause}"
-        f"{where} "
-        "GROUP BY k HAVING k IS NOT NULL ORDER BY c DESC"
-    )
-    out["aspect"] = {r["k"]: r["c"] for r in conn.execute(sql, values)}
-
-    # shot_id facet
-    scoped_params = {k: v for k, v in params.items() if k != "shot_id"}
-    where, values = _build_where(scoped_params) if need_join else _build_where_no_prompt(scoped_params)
-    where, values = _visibility_filter(params, where, values)
-    sql = (
-        "SELECT a.shot_id, count(*) c "
-        f"{join_clause}"
-        f"{where}{' AND' if where else ' WHERE'} a.shot_id IS NOT NULL AND a.shot_id != '' "
-        "GROUP BY a.shot_id ORDER BY c DESC LIMIT 200"
-    )
-    out["shot_id"] = {r["shot_id"]: r["c"] for r in conn.execute(sql, values)}
+    conn = STATE.conn()
+    rules = _install_classifiers(conn)
+    axes = {k: "a." + k for k in ("status", "source_type", "media_type", "model", "workflow", "scene", "shot_id")}
+    axes.update(aspect=f"({_ASPECT_BUCKET_SQL})", stage="vc_stage(a.file_path,a.media_type)",
+                craft="vc_craft(a.file_path,a.media_type)")
+    join = " LEFT JOIN prompts p ON p.asset_id = a.id" if params.get("q") or params.get("has_prompt") else ""
+    visibility, vis_args = _visibility_filter(params)
+    out = {}
+    # All unselected axes count the same matching rows. Read those rows once.
+    common = {k: v for k, v in axes.items() if not params.get(k)}
+    if common:
+        where, args = _build_where(params)
+        if visibility:
+            where += visibility.replace(" WHERE ", " AND ", 1) if where else visibility
+        sql = f"SELECT {', '.join(common.values())} FROM assets a{join}{where}"
+        counters = [{} for _ in common]
+        for row in conn.execute(sql, args + vis_args):
+            for counter, value in zip(counters, row):
+                if value is not None and value != "":
+                    counter[value] = counter.get(value, 0) + 1
+        for key, counter in zip(common, counters):
+            out[key] = dict(sorted(counter.items(), key=lambda item: (-item[1], item[0])))
+    for key, expr in axes.items():
+        if key in common:
+            continue
+        where, args = _build_where({k: v for k, v in params.items() if k != key})
+        if visibility:
+            where += visibility.replace(" WHERE ", " AND ", 1) if where else visibility
+        sql = (f"SELECT {expr} AS val, COUNT(*) AS n FROM assets a{join}{where} "
+               "GROUP BY val HAVING val IS NOT NULL AND val != '' ORDER BY n DESC, val")
+        out[key] = {r[0]: r[1] for r in conn.execute(sql, args + vis_args)}
+    out["stage"] = {k: out["stage"][k] for k in rules["order"] if k in out["stage"]}
     return out
 
 
@@ -1600,6 +1698,9 @@ def _get_asset(asset_id: int) -> Optional[dict]:
     if row is None:
         return None
     asset = _row_to_asset(row, STATE.thumb_dir)
+    rules = canvas_routes.stage_rules(STATE.folder)
+    asset["stage"], asset["craft"] = _classification_cache(STATE.folder, rules["sig"])(
+        asset["file_path"], asset["media_type"])
 
     prompt = conn.execute(
         "SELECT prompt_text, refs_json FROM prompts WHERE asset_id = ?",
@@ -2169,7 +2270,7 @@ def _bulk_status_change(payload: dict) -> dict:
 
 def _bulk_scene_change(payload: dict) -> dict:
     """Assign the same segment (scene) to multiple assets in one call.
-    Body: {asset_ids: [1,2,3], scene: "EP9 Opening"}
+    Body: {asset_ids: [1,2,3], scene: "Opening"}
 
     Mirrors _bulk_status_change's batch shape: one SELECT for current values,
     one UPDATE for the rows that actually change. Empty scene clears the field.
@@ -2876,7 +2977,7 @@ def _create_draft(payload: dict) -> dict:
                 "duration": 5,
                 ...
             },
-            "client": "btw_documentary",
+            "client": "example_project",
             "project": "episode_8",
             "shot_id": "SH700",
             "estimated_cost": 24,
@@ -2911,6 +3012,8 @@ def _create_draft(payload: dict) -> dict:
         media_type = "video"
     elif suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
         media_type = "image"
+    elif suffix in lib.AUDIO_EXTS:
+        media_type = "audio"
     else:
         media_type = "other"
 
@@ -3245,7 +3348,7 @@ def _fire_draft(asset_id: int) -> dict:
     payload.setdefault("scene", row["scene"] or "")
     # Always override gallery with STATE.folder (absolute path). Never trust
     # whatever the agent wrote — agents sometimes pass relative paths like
-    # "BTW_Documentary/Episode_2" which resolve relative to the wrapper's cwd
+    # "Example/Episode_2" which resolve relative to the wrapper's cwd
     # (usually the vc-gallery repo dir), writing files to the wrong location
     # and writing the DB row to an ephemeral shadow DB the server never sees.
     payload["gallery"] = str(STATE.folder) if STATE.folder else payload.get("gallery", "")
@@ -3363,76 +3466,54 @@ def _fire_draft(asset_id: int) -> dict:
     return {"ok": True, "pid": proc.pid, "payload_file": tmp_path, "engine": engine}
 
 
-def _scene_overview(media_type: str | None = None, show_hidden: bool = False) -> dict:
-    """Scene-grouped overview showing hero/accepted/alternate counts per scene,
-    plus the assets themselves grouped by status. (#31 — scene workspace.)
-
-    media_type — optional 'image'/'video' filter so the Segments view honours
-    the same media filter as the grid.
-
-    Returns {scenes: [{scene, hero: [...], accepted: [...], alternate: [...],
-    counts: {hero, accepted, alternate, review, total}}], unassigned_count: N}
-    """
-    conn = STATE.conn()
-    media_clause = ""
-    media_args: tuple = ()
-    if media_type in ("image", "video"):
-        media_clause = "AND a.media_type = ? "
-        media_args = (media_type,)
-    visibility, args = _visibility_filter({"show_hidden": ["1" if show_hidden else "0"]})
-    media_clause += visibility.replace(" WHERE ", " AND ", 1) + " "
-    media_args += tuple(args)
-    # Get all scenes with their keeper assets in one query
-    rows = conn.execute(
-        "SELECT a.* FROM assets a "
-        "WHERE a.scene IS NOT NULL AND a.scene != '' "
-        "AND a.status IN ('hero', 'accepted', 'alternate', 'revise', 'review', 'firing') "
-        + media_clause +
-        "ORDER BY a.scene, a.status, a.shot_id, a.first_seen_at DESC",
-        media_args,
-    ).fetchall()
-
-    # Group by scene
-    from collections import OrderedDict
-    scenes_map: dict[str, dict] = OrderedDict()
-    for r in rows:
-        scene = r["scene"]
-        if scene not in scenes_map:
-            scenes_map[scene] = {"scene": scene, "hero": [], "accepted": [], "alternate": [], "review": [], "counts": {}}
-        asset = _row_to_asset(r, STATE.thumb_dir)
-        st = r["status"]
-        if st == "hero":
-            scenes_map[scene]["hero"].append(asset)
-        elif st == "accepted":
-            scenes_map[scene]["accepted"].append(asset)
-        elif st in ("alternate", "revise"):
-            scenes_map[scene]["alternate"].append(asset)
-        elif st in ("review", "firing"):
-            scenes_map[scene]["review"].append(asset)
-
-    # Add counts
-    for s in scenes_map.values():
-        s["counts"] = {
-            "hero": len(s["hero"]),
-            "accepted": len(s["accepted"]),
-            "alternate": len(s["alternate"]),
-            "review": len(s["review"]),
-            "total": len(s["hero"]) + len(s["accepted"]) + len(s["alternate"]) + len(s["review"]),
-        }
-
-    # Count assets with no scene assigned
-    unassigned = conn.execute(
-        "SELECT count(*) FROM assets a WHERE (scene IS NULL OR scene = '') "
-        "AND status NOT IN ('draft', 'rejected', 'legacy') "
-        + media_clause.replace("a.media_type", "media_type"),
-        media_args,
-    ).fetchone()[0]
-
-    return {
-        "scenes": list(scenes_map.values()),
-        "total_scenes": len(scenes_map),
-        "unassigned_count": unassigned,
-    }
+def _scene_overview(media_type=None, show_hidden=False, *, params=None):
+    """Same query as Grid, including unassigned files, with one band per stage and craft."""
+    query = dict(params or {}, limit=["2000"], offset=["0"])
+    for key in ("shot_mates", "group_by", "ids_only"):
+        query.pop(key, None)
+    if media_type:
+        query["media_type"] = [media_type]
+    if show_hidden:
+        query["show_hidden"] = ["1"]
+    folder = STATE.folder
+    rules = canvas_routes.stage_rules(folder)
+    groups = {}
+    offset = 0
+    while True:
+        query["offset"] = [str(offset)]
+        page = _list_assets(query)
+        for asset in page["items"]:
+            scene = asset.get("scene") or ""
+            group = groups.setdefault(scene, {"scene": scene, "hero": [], "accepted": [], "alternate": [],
+                                               "review": [], "other": [], "bands": {}})
+            status = asset["status"]
+            bucket = {"revise": "alternate", "firing": "review"}.get(status, status)
+            group[bucket if bucket in ("hero","accepted","alternate","review") else "other"].append(asset)
+            stage, craft = asset["stage"], asset["craft"]
+            group["bands"].setdefault((stage, craft), []).append(asset["id"])
+        offset += len(page["items"])
+        if not page["items"] or offset >= page["total"]:
+            break
+    scenes = []
+    for name in sorted(groups, key=lambda k: (not k, k)):
+        group = groups[name]
+        counts = {k: len(group[k]) for k in ("hero", "accepted", "alternate", "review", "other")}
+        counts["total"] = sum(counts.values())
+        group["counts"] = counts
+        group["bands"] = [{"stage": st, "craft": cr, "ids": group["bands"][st, cr]}
+                          for st, cr in sorted(group["bands"], key=lambda k: (rules["order"].index(k[0]), k[1]))]
+        scenes.append(group)
+    all_segments = [r[0] for r in STATE.conn().execute(
+        "SELECT DISTINCT scene FROM assets WHERE scene IS NOT NULL AND scene != '' ORDER BY scene")]
+    try:
+        main = folder / ".visual_chef" / "canvases" / "main.json"
+        layout = json.loads(main.read_text(encoding="utf-8")).get("segment_layout") or {}
+        board_order = layout.get("order", [])
+    except (OSError, ValueError, AttributeError):
+        board_order = []
+    return {"scenes": scenes, "total_scenes": len(scenes), "all_segments": all_segments,
+            "board_order": board_order,
+            "unassigned_count": groups[""]["counts"]["total"] if "" in groups else 0}
 
 
 def _list_drafts() -> dict:
@@ -3458,6 +3539,8 @@ _MIME = {
     ".bmp": "image/bmp",
     ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/x-m4v",
     ".webm": "video/webm",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".flac": "audio/flac", ".ogg": "audio/ogg", ".aif": "audio/aiff", ".aiff": "audio/aiff",
     ".md": "text/markdown; charset=utf-8",
     ".html": "text/html; charset=utf-8",
     ".js": "application/javascript",
@@ -3561,7 +3644,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._serve_dashboard()
             return
+        if canvas_routes.handle_get(self, path, STATE):
+            return
         if library_routes.handle_get(self, path, params):
+            return
+        if studio_routes and studio_routes.handle_get(self, path):
+            return
+        if content_routes and content_routes.handle(self, path):
+            return
+        if picks_routes.handle_get(self, path, params, STATE):
             return
         if path == "/healthz":
             self._send_json(200, {
@@ -3569,6 +3660,7 @@ class Handler(BaseHTTPRequestHandler):
                 "version": SERVER_VERSION,
                 "current_folder": str(STATE.folder) if STATE.folder else None,
                 "asset_count": STATE.asset_count(),
+                "scanning": bool(STATE.scan_status.get("running")),
             })
             return
         if path == "/api/health":
@@ -3739,8 +3831,7 @@ class Handler(BaseHTTPRequestHandler):
             if STATE.folder is None:
                 self._send_error_json(409, "no working folder set")
                 return
-            media_type = (params.get("media_type", [""])[0] or None)
-            self._send_json(200, _scene_overview(media_type, (params.get("show_hidden") or [""])[0] in ("1", "true")))
+            self._send_json(200, _scene_overview(params=params))
             return
         if path == "/api/facets":
             if STATE.folder is None:
@@ -3795,7 +3886,15 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
 
+        if canvas_routes.handle_post(self, path, STATE):
+            return
+        if studio_routes and studio_routes.handle_post(self, path):
+            return
+        if content_routes and content_routes.handle(self, path):
+            return
         if library_routes.handle_post(self, path):
+            return
+        if picks_routes.handle_post(self, path, STATE, _patch_asset):
             return
 
         if path == "/api/folder-visibility":
@@ -4029,7 +4128,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_error_json(409, "no working folder set")
                 return
             payload = self._read_json_body()
-            result = _bulk_status_change(payload)
+            with STATE._lock:
+                if self._wrong_gallery():
+                    return
+                result = _bulk_status_change(payload)
             status = 200 if result.get("ok") else 400
             self._send_json(status, result)
             return
@@ -4040,7 +4142,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_error_json(409, "no working folder set")
                 return
             payload = self._read_json_body()
-            result = _bulk_scene_change(payload)
+            with STATE._lock:
+                if self._wrong_gallery():
+                    return
+                result = _bulk_scene_change(payload)
             status = 200 if result.get("ok") else 400
             self._send_json(status, result)
             return
@@ -4117,9 +4222,21 @@ class Handler(BaseHTTPRequestHandler):
 
         self._send_error_json(404, f"no route: {path}")
 
+    def do_HEAD(self) -> None:  # noqa: N802
+        # Studio Hub pages probe files with HEAD (Cutting Room live reload). Every other route keeps the
+        # stock 501, as before this method existed.
+        path = unquote(urlparse(self.path).path)
+        if studio_routes and studio_routes.handle_get(self, path, head=True):
+            return
+        if content_routes and content_routes.handle(self, path, head=True):
+            return
+        self.send_error(501, "Unsupported method ('HEAD')")
+
     def do_PUT(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
+        if content_routes and content_routes.handle(self, path):
+            return
         m = re.match(r"^/api/draft/(\d+)$", path)
         if m:
             if STATE.folder is None:
@@ -4135,6 +4252,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
+        if content_routes and content_routes.handle(self, path):
+            return
+        if canvas_routes.handle_delete(self, path, STATE):
+            return
         m = re.match(r"^/api/draft/(\d+)$", path)
         if m:
             if STATE.folder is None:
@@ -4175,6 +4296,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
+    def _wrong_gallery(self):
+        """Check inside the folder-switch lock. Older API clients omit this optional header."""
+        expected = self.headers.get("X-Gallery-Folder")
+        if expected is not None and unquote(expected) != str(STATE.folder):
+            self._send_error_json(409, "The active project changed. Reload before editing.")
+            return True
+        return False
+
     def do_PATCH(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
@@ -4186,7 +4315,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_error_json(409, "no working folder set")
             return
         payload = self._read_json_body()
-        updated = _patch_asset(int(m.group(1)), payload)
+        with STATE._lock:
+            if self._wrong_gallery():
+                return
+            updated = _patch_asset(int(m.group(1)), payload)
         if updated is None:
             self._send_error_json(404, "asset not found")
             return
@@ -4256,6 +4388,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._serve_preview_unavailable("Source missing")
                 return
+            if lib.is_dataless(match["file_path"]):
+                lib.request_icloud_download(match["file_path"])
+                self._serve_preview_unavailable("Downloading from iCloud", "Reload in a minute")
+                return
             name2 = thumb_mod.ensure_thumb(match["file_path"], STATE.thumb_dir)
             if not name2:
                 self._serve_preview_unavailable("Preview unavailable")
@@ -4268,7 +4404,7 @@ class Handler(BaseHTTPRequestHandler):
             target = STATE.thumb_dir / name2
         self._send_file(target)
 
-    def _serve_preview_unavailable(self, label: str) -> None:
+    def _serve_preview_unavailable(self, label: str, hint: str = "Check the original file") -> None:
         # Explicit diagnostic, never a substitute image or silently black card.
         from html import escape
         body = (
@@ -4277,7 +4413,7 @@ class Handler(BaseHTTPRequestHandler):
             '<text x="240" y="125" text-anchor="middle" font-family="sans-serif" '
             'font-size="24" fill="#f4f4f5">' + escape(label) + '</text>'
             '<text x="240" y="160" text-anchor="middle" font-family="sans-serif" '
-            'font-size="14" fill="#a1a1aa">Check the original file</text></svg>'
+            'font-size="14" fill="#a1a1aa">' + escape(hint) + '</text></svg>'
         ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "image/svg+xml")
@@ -4331,8 +4467,8 @@ class Handler(BaseHTTPRequestHandler):
         # was added as a project-root allow. When the repo lived at
         # `<...>/arsenal/00-utilities/`, parent.parent resolved to the AI
         # visual chef project root — fine. After the 2026-05-14 move to
-        # `/Users/ayo/Coding projects/vc-gallery/`, parent.parent resolved to
-        # `/Users/ayo/` itself — which would let /ref read `~/Documents`,
+        # `/Users/example/Coding projects/vc-gallery/`, parent.parent resolved to
+        # `/Users/example/` itself — which would let /ref read `~/Documents`,
         # `~/Downloads`, etc. Dropped entirely; only the gallery folder,
         # `~/Desktop`, `/tmp`, and an explicit env-var allowlist are valid.
         allowed_roots = []
@@ -4345,7 +4481,7 @@ class Handler(BaseHTTPRequestHandler):
             if proj_root != STATE.folder.resolve():
                 allowed_roots.append(proj_root)
         # ~/Desktop kept because that's where the director keeps client
-        # working folders.  Cross-platform (was hardcoded to /Users/ayo/).
+        # working folders.  Cross-platform (was hardcoded to /Users/example/).
         desktop = Path.home() / "Desktop"
         if desktop.exists():
             allowed_roots.append(desktop.resolve())
@@ -4357,7 +4493,7 @@ class Handler(BaseHTTPRequestHandler):
                 allowed_roots.append(er)
 
         # Use proper path-boundary check, NOT str.startswith — otherwise
-        # /Users/ayo/Desktop-secrets/foo would pass when root is /Users/ayo/Desktop.
+        # /Users/example/Desktop-secrets/foo would pass when root is /Users/example/Desktop.
         def _under(child: Path, root: Path) -> bool:
             try:
                 child.relative_to(root)
@@ -4396,6 +4532,11 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_with_range_inner(self, path: Path) -> None:
         if not path.exists() or not path.is_file():
             self._send_error_json(404, "not found")
+            return
+        if lib.is_dataless(path):
+            # iCloud-evicted: reading it from this service fails with EDEADLK.
+            lib.request_icloud_download(path)
+            self._send_error_json(503, "file is in iCloud only; downloading, retry in a minute")
             return
         size = path.stat().st_size
         range_hdr = self.headers.get("Range")
@@ -4471,7 +4612,7 @@ _PLACEHOLDER_HTML = """<!doctype html>
 <h1>Visual Chef Gallery — placeholder</h1>
 <p class="muted">The dashboard shell isn't installed yet. The API is live.</p>
 <div class="row">
-  <input id="folder" placeholder="/Users/ayo/Desktop/Client/Dave/BTW/EP8">
+  <input id="folder" placeholder="/path/to/working-folder">
   <button onclick="setFolder()">Open folder</button>
   <button onclick="rescan()">Rescan</button>
 </div>
@@ -4519,9 +4660,12 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = lib.load_server_config()
     chosen = args.folder or cfg.get("current_folder")
+    # Boot scan runs AFTER the port opens (see below). Scanning first left the
+    # gallery unreachable for minutes on a large folder (2026-11-30).
+    boot_scan = bool(chosen) and not args.no_scan
     if chosen:
         try:
-            STATE.set_folder(Path(chosen), run_scan=not args.no_scan)
+            STATE.set_folder(Path(chosen), run_scan=False)
             print(f"working folder: {STATE.folder}", file=sys.stderr)
             print(f"db: {STATE.db_path}", file=sys.stderr)
             print(f"assets: {STATE.asset_count()}", file=sys.stderr)
@@ -4533,6 +4677,8 @@ def main(argv: list[str] | None = None) -> int:
     server = GalleryHTTPServer((args.host, args.port), Handler)
     url = f"http://{args.host}:{args.port}/"
     print(f"serving at {url}", file=sys.stderr)
+    if boot_scan and STATE.folder is not None:
+        STATE.start_scan("boot")
     WATCHER.start()
     print(f"watcher: polling every {FolderWatcher.POLL_INTERVAL}s", file=sys.stderr)
     try:

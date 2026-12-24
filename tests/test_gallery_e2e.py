@@ -1,30 +1,64 @@
 """
 VC Gallery — Playwright end-to-end tests.
 
-Expects the gallery server running at localhost:8770 with a folder set.
+Uses an isolated Gallery by default. Set VC_GALLERY_TEST_URL only for a disposable fixture server.
 Run: python -m pytest tests/test_gallery_e2e.py -v
 """
 import os
+from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright, expect
 
 # Point mutating UI tests at an isolated fixture server, never the live gallery.
-BASE = os.environ.get("VC_GALLERY_TEST_URL", "http://localhost:8770")
+@pytest.fixture(scope="module")
+def test_url(tmp_path_factory):
+    if os.environ.get("VC_GALLERY_TEST_URL"):
+        yield os.environ["VC_GALLERY_TEST_URL"]
+        return
+    import threading
+    from PIL import Image
+    import vc_gallery_lib as lib
+    import vc_gallery_serve as server
+    root = tmp_path_factory.mktemp("gallery-e2e")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("HOME",str(root))
+        mp.setattr(lib,"SERVER_CONFIG_DIR",root/".config")
+        mp.setattr(lib,"SERVER_CONFIG_PATH",root/".config/server.json")
+        state = server.State()
+        mp.setattr(server,"STATE",state)
+        state.remember = False
+        state.set_folder(root,run_scan=False)
+        for i in range(10):
+            f = root/f"SH{i//2:03}_v{i%2+1:03}.png"
+            Image.new("RGB",(80,45),(40,i*24,160)).save(f)
+            state.conn().execute("INSERT INTO assets(file_path,filename,media_type,scene,shot_id,status) "
+                "VALUES(?,?,'image','Opening',?,'review')",(str(f),f.name,f.stem.split('_')[0]))
+        state.conn().commit()
+        with server.GalleryHTTPServer(("127.0.0.1",0), server.Handler) as http:
+            thread = threading.Thread(target=http.serve_forever,daemon=True)
+            thread.start()
+            try:
+                yield f"http://127.0.0.1:{http.server_port}"
+            finally:
+                http.shutdown()
+                thread.join()
+                state.close_thread_connection()
 
 
 @pytest.fixture(scope="module")
 def browser():
     with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
+        options = {} if Path(p.chromium.executable_path).exists() else {'channel': 'chrome'}
+        b = p.chromium.launch(headless=True, **options)
         yield b
         b.close()
 
 
 @pytest.fixture
-def page(browser):
+def page(browser, test_url):
     ctx = browser.new_context(viewport={"width": 1400, "height": 900})
     pg = ctx.new_page()
-    pg.goto(BASE)
+    pg.goto(test_url)
     pg.wait_for_selector(".grid", timeout=10000)
     yield pg
     ctx.close()
@@ -75,7 +109,7 @@ def test_stacked_cards_have_badge(page):
     if stacked.count() > 0:
         badge = stacked.first.locator(".stack-badge")
         assert badge.is_visible()
-        assert "v" in badge.inner_text()  # e.g. "4v"
+        assert "files" in badge.inner_text()  # e.g. "4v"
 
 
 def test_stacked_cards_have_depth(page):
@@ -103,12 +137,8 @@ def test_ctrl_click_selects(page):
 
 def test_select_all_button(page):
     """Select All button selects all visible cards."""
-    btn = page.locator("#btn-select-all")
-    if not btn.is_visible():
-        # Try the topbar version
-        btn = page.locator(".select-all-btn")
-    if btn.count() == 0:
-        pytest.skip("Select All button not found")
+    btn = page.locator("#topbar-select-all")
+    assert btn.is_visible()
     btn.first.click()
     bar = page.locator("#multi-select-bar")
     assert bar.is_visible()
